@@ -1,0 +1,31 @@
+# Handoff — Indomitus v1 (from Claude to ChatGPT/Codex)
+
+## State (2026-12-02)
+- Pipeline v1 written: `make_reel.py` → `indomitus/pipeline.py`
+  1. script (Claude via `claude -p --output-format json`)
+  2. image-prompt refine (ChatGPT via `codex exec`, ONE batched call)
+  3. voice (edge-tts neural voices, free) — voice first locks timing
+  4. visuals (Gemini `gemini-2.5-flash-image`, free tier; gradient fallback card if no quota)
+  5. assemble (ffmpeg: Ken Burns motion, burned captions, swipe SFX on cuts, cue SFX, loudnorm -14 LUFS)
+- `indomitus/config.py` = all knobs (tier, budgets, routing, prices, voices, caption look).
+- `indomitus/ledger.py` = hard budget caps + live per-call display (tokens in/out, time, cost) + summary table (rich).
+- Every step is cached in `output/reel_<hash>/` → rerunning the same idea costs nothing.
+- First test run started: `python make_reel.py "Monday mornings in an Indian office" --language english`
+  — NOT yet verified. The live token display was added after that run started.
+
+## Known blockers
+- Veo/TTS not visible on the AI Studio key (free tier). Billing failed with OR_BACR2_59 (profile was "Organization").
+  $300 Cloud trial credits do NOT cover AI Studio Gemini API — use **Vertex AI** (`genai.Client(vertexai=True, project=..., location="us-central1")`)
+  once the user has a Cloud free trial (Individual profile). Run ONE tiny Veo test and confirm credits paid it before more.
+- Never ask the user to paste keys in chat.
+
+## Next tasks (in order)
+1. Run the test reel; fix any ffmpeg/JSON errors; watch `output/reel_*/final.mp4`.
+2. Verify caption fonts render (drawtext fontfile relative to project root) and SFX volume balance.
+3. Add level-1/2 review: Whisper word check (optional), Gemini Flash on 3–5 frames per shot; regenerate only on a clear, named failure; MAX_RETRIES=2, keep best.
+4. Add `video` route: Veo 3.1 Fast (test tier) / hook shot on Standard (demo tier), cost via ledger before each call.
+5. Studio web app (FastAPI + live progress, cost meter, reviewer log, replay mode) for the demo.
+
+## Optimization rules (keep)
+Cheap steps first, expensive last · retry only the failed component · cap retries · cache everything ·
+subscriptions/free tier for text · per-reel and total hard caps · quality first, cost second.

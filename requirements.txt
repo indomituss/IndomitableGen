@@ -2,3 +2,5 @@ google-genai
 openai
 anthropic
 python-dotenv
+edge-tts
+rich
