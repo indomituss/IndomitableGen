@@ -361,7 +361,19 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
         if not voice.exists():
             voice = run / f"voice{i}.wav"
         L = durations[i]
-        speed = max(1, voice_lengths[i] / (L - 0.12))
+        if voice.exists():
+            # No dead air at cuts: strip the silence TTS adds before/after the line, then end the shot
+            # right as the line finishes so the next scene starts immediately.
+            tight = run / f"voice{i}_tight.wav"
+            if not tight.exists():
+                trim = "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.02"
+                media.ff("-i", voice, "-af", f"{trim},areverse,{trim},areverse", tight)
+            voice = tight
+            vlen = media.duration(voice)
+            L = min(L, max(1.2, vlen + 0.06))
+            speed = max(1, vlen / (L - 0.04))
+        else:
+            speed = 1
         src = approved.get(i)
         clip = run / f"clip{i}.mp4"
         draw = ""

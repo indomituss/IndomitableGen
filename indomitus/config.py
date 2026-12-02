@@ -50,7 +50,7 @@ VOICE_STYLE = {"sarcastic": {"rate": "-6%", "pitch": "-4Hz"}, "default": {"rate"
 W, H, FPS = 1080, 1920, 30
 CAPTION_FONT = "assets/fonts/Anton-Regular.ttf"   # relative to ROOT (ffmpeg runs in ROOT)
 CAPTION_SIZE = 78
-LINE_PAD_S = 0.25                 # breathing room after each line (comic timing)
+LINE_PAD_S = 0.04                 # breathing room after each line (comic timing)
 TARGET_LUFS = -14                 # reel loudness standard
 MAX_RETRIES = 2                   # per step; keep best attempt, never loop forever
 
