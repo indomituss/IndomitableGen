@@ -271,7 +271,7 @@ $('generate').onsubmit = event => {
       language: $('language').value.toLowerCase(), format: $('format').value,
       style: $('style').value, hook: $('hook').checked, motion: $('motion').checked, premium: $('premium').checked});
     add(result, idea.slice(0, 42));
-    notify(`Reel ready · ${result.duration.toFixed(2)} s · $${result.cost.toFixed(2)} estimated · ${result.tokens.toLocaleString()} tokens reported`);
+    notify(`Reel ready · ${result.duration.toFixed(2)} s`);
     if (result.review?.warnings.length) {
       const {motion_shots, total_shots, warnings} = result.review;
       $('status').append(` ? ${motion_shots}/${total_shots} motion shots ? ${warnings.join(' ')}`);
