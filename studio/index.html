@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IndomitusGen Studio</title><link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script></head>
+<body>
+<header class="top"><div class="brand"><span class="logo" aria-hidden="true">I</span> Indomitus<span>Gen</span></div><span class="studio-label">CREATIVE STUDIO</span><a id="download" hidden download="indomitusgen.mp4">Download MP4</a><button id="export" class="primary" disabled>Export video</button></header>
+<main>
+<section class="workspace" aria-label="Video workspace">
+<aside class="panel creator">
+<div class="eyebrow">CREATE</div><h1>Reel generator</h1>
+<form id="generate">
+<label for="idea">Video brief</label>
+<textarea id="idea" maxlength="2000" required placeholder="A deadpan office comedy about the first meeting on Monday…"></textarea>
+<label>Duration</label>
+<div class="presets" role="group" aria-label="Duration presets"><button type="button" data-sec="15">15 sec</button><button type="button" data-sec="30" aria-pressed="true">30 sec</button><button type="button" data-sec="60">1 min</button><button type="button" data-sec="custom">Custom</button></div>
+<label id="custom" hidden>Custom seconds<input id="seconds" type="number" value="30" min="8" max="120"></label>
+<div class="two">
+<label>Language<select id="language"><option>English</option><option>Hindi</option><option>Hinglish</option></select></label>
+<label>Format<select id="format"><option value="sarcastic_narrator">Narrator</option><option value="pov">POV</option><option value="fake_news">Satire news</option></select></label>
+</div>
+<label>Visual style<select id="style"><option value="cinematic realistic photo">Cinematic realism</option><option value="stylized 3D animation">3D animation</option><option value="graphic hand-drawn 2D animation">2D illustration</option></select></label>
+<label class="toggle"><input id="motion" type="checkbox" checked><span><strong>Full motion video</strong><small>Every shot animated by Veo &mdash; real movement, not zoomed photos</small></span></label>
+<label class="toggle"><input id="hook" type="checkbox"><span><strong>Veo opening shot</strong><small>4 seconds of generated motion and sound</small></span></label>
+<div class="estimate"><span>Estimated generation</span><strong id="estimate">Up to $0.42</strong></div>
+<button class="primary generate" type="submit">Generate reel</button>
+</form>
+<div class="providers"><span>Claude Sonnet</span><span>ChatGPT Astra</span><span>Google Vertex</span></div>
+</aside>
+<section class="panel viewer">
+<div class="panel-bar"><div><h2>Preview</h2><span class="meta">Vertical · 9:16</span></div><button id="import">Import video</button><input type="file" id="file" accept="video/*" hidden></div>
+<div class="stage"><video id="player" controls playsinline hidden></video><div id="empty" class="empty"><div class="poster-mark"><span>▶</span></div><strong>Start with a reel or a clip</strong><small>Generate a reel or import your own footage.</small></div></div>
+<div class="status" id="status" role="status">Ready</div>
+</section>
+<aside class="panel inspector">
+<div class="eyebrow">EDIT</div><h2>Clip controls</h2><p id="select-hint">Select a clip on the timeline.</p>
+<fieldset id="controls" disabled>
+<div class="two"><label>Start (s)<input data-field="start" type="number" min="0" step=".01"></label><label>End (s)<input data-field="end" type="number" min=".08" step=".01"></label></div>
+<div class="two"><label>Speed<select data-field="speed"><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label><label>Volume (%)<input data-field="gain" type="number" min="0" max="200" step="5"></label></div>
+<label>On-screen text<textarea data-field="caption" maxlength="140" rows="2" placeholder="Add a caption"></textarea></label>
+<div class="edit-actions"><button id="split">Split at playhead</button><button id="duplicate">Duplicate</button><button id="left">Move earlier</button><button id="right">Move later</button><button id="remove" class="danger">Remove clip</button></div>
+</fieldset>
+</aside>
+</section>
+<section class="panel timeline" aria-label="Timeline">
+<div class="panel-bar"><div><h2>Timeline</h2><span id="count" class="meta">0 clips · 0.00 s</span></div><div><button id="play-all">Play timeline</button> <button id="clear">Clear timeline</button></div></div>
+<div id="tracks" class="tracks"></div>
+<div class="soundtrack"><button id="music">Add soundtrack</button><input type="file" id="music-file" accept="audio/*" hidden><span id="music-name">No soundtrack</span><label id="music-gain-wrap" hidden>Music volume (%)<input id="music-gain" type="number" min="0" max="100" value="20"></label><button id="music-remove" hidden>Remove soundtrack</button></div>
+</section>
+</main></body></html>
+

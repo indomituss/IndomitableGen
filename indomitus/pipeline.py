@@ -41,8 +41,9 @@ def _cached(path: Path, fn):
     return val
 
 
-def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, style="cinematic realistic photo", *, studio=False, hook=False, progress=lambda stage: None):
-    run_id = hashlib.sha1(f"{('studio-v1', hook) if studio else 'v2'}|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
+def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, style="cinematic realistic photo", *, studio=False, hook=False, motion=False, progress=lambda stage: None):
+    hook = hook and not motion  # full motion already animates the opening
+    run_id = hashlib.sha1(f"{('studio-v1', hook, motion) if (studio and motion) else (('studio-v1', hook) if studio else 'v2')}|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
     run = config.OUTPUT / f"reel_{run_id}"
     run.mkdir(parents=True, exist_ok=True)
     led = Ledger(run)
@@ -119,6 +120,19 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
 
     if studio and fallback_shots:
         raise RuntimeError("Google image generation was unavailable. Cached successful shots can be reused on retry.")
+    still_shots = []
+    if motion:
+        # Full motion: every keyframe becomes a real Veo clip (image-to-video), sized to its voice line
+        from .studio_media import veo_clip
+        for i, p in enumerate(prompts):
+            progress(f"Animating shot {i + 1} of {len(prompts)} (Veo)")
+            try:
+                veo_clip(run, i, p, run / f"shot{i}.png", media.duration(run / f"line{i}.mp3") + config.LINE_PAD_S, led)
+            except RuntimeError as e:
+                if "filtered" not in str(e) and "input image" not in str(e):
+                    raise  # real outage: stop, cached shots resume on retry
+                still_shots.append(i + 1)  # only this shot falls back to an animated still
+                console.print(f"  [yellow]shot {i + 1}: Veo refused it twice; using animated still[/]")
     if hook:
         from .studio_media import veo_hook
         progress("Generating Veo opening")
@@ -132,7 +146,10 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
         cap = run / f"cap{i}.txt"
         cap.write_text(l["caption"].upper(), encoding="utf-8")
         clip = run / f"clip{i}.mp4"
-        d = media.shot_clip(run / f"shot{i}.png", run / f"line{i}.mp3", cap, clip, zoom_in=i % 2 == 0)
+        if motion and (run / f"motion{i}.mp4").exists():
+            d = media.motion_clip(run / f"motion{i}.mp4", run / f"line{i}.mp3", cap, clip)
+        else:
+            d = media.shot_clip(run / f"shot{i}.png", run / f"line{i}.mp3", cap, clip, zoom_in=i % 2 == 0)
         if i:
             cuts.append(max(0, t - 0.1))
         if l.get("sfx") in {"boom", "ding", "pop", "sad_trombone", "glitch", "impact", "riser", "tick_tock"}:
@@ -151,6 +168,8 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
     checks = media.file_checks(final)
     console.print(f"\n  checks: {checks}")
     (run / "status.json").write_text(json.dumps({"checks": checks, "fallback_shots": fallback_shots, "target_seconds": seconds, "duration_over_target": checks["duration_s"] > seconds + 1, "model": config.CODEX_MODEL}, indent=2), encoding="utf-8")
+    if still_shots:
+        progress(f"Ready - shot(s) {still_shots} used stills (Veo safety filter)")
     if fallback_shots:
         console.print("[yellow]Preview only: placeholder backgrounds were used; generated imagery is unavailable.[/]")
     led.report()

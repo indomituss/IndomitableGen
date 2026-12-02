@@ -3,7 +3,11 @@ import base64
 import os
 import time
 
+from dotenv import load_dotenv
+
 from . import config, media
+
+load_dotenv(config.ROOT / ".env")
 
 
 def veo_hook(run, prompt, ledger):
@@ -124,3 +128,87 @@ def join_segments(parts, out, duration=None):
     length = ["-t", duration] if duration is not None else []
     media.ff("-f", "concat", "-safe", "1", "-i", playlist, *length,
              "-c", "copy", "-movflags", "+faststart", out)
+
+
+VEO_LENGTHS = (4, 6, 8)
+
+
+def veo_clip(run, index, prompt, keyframe, needed_s, ledger):
+    """Animate one keyframe into a real Veo clip (image-to-video). Cached, resumable, rate-limit safe.
+
+    Returns the clip path. Clip length = shortest Veo length covering the voice line (max 8 s);
+    the assembler trims or holds the last frame to match exactly.
+    """
+    import httpx
+
+    out = run / f"motion{index}.mp4"
+    if out.exists():
+        return out
+    seconds = next((s for s in VEO_LENGTHS if s >= needed_s), VEO_LENGTHS[-1])
+    key = os.environ["VERTEX_API_KEY"]
+    project = os.environ.get("VERTEX_PROJECT", "psychic-kite-516510-f7")
+    region = "us-central1"
+    model = "veo-3.1-fast-generate-001"
+    url = f"https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/{region}/publishers/google/models/{model}"
+    cost = seconds * config.PRICES["veo-3.1-fast-720p_per_s"]
+    op_file = run / f"motion{index}_operation{'' if keyframe is not None else '_text'}.txt"
+    instance = {
+        "prompt": ("Animate this exact frame into a lively vertical video shot with clear, continuous motion: "
+                   "characters move, gesture and react expressively; the camera moves smoothly. Keep the same "
+                   "characters, style and setting. Full bleed 9:16, no black bars, no on-screen text. "
+                   "Natural ambient scene sounds only, no speech, no music. Scene: " + prompt),
+    }
+    if keyframe is not None:  # image-to-video keeps characters consistent; None = text-to-video fallback
+        instance["image"] = {"bytesBase64Encoded": base64.b64encode(keyframe.read_bytes()).decode(), "mimeType": "image/png"}
+    payload = {"instances": [instance],
+               "parameters": {"aspectRatio": "9:16", "durationSeconds": seconds, "resolution": "720p",
+                              "sampleCount": 1, "generateAudio": True}}
+    with httpx.Client(timeout=90, headers={"x-goog-api-key": key}) as client:
+        if op_file.exists():
+            operation = op_file.read_text()
+        else:
+            ledger.check(cost)
+            for wait in (15, 30, 60, 90, None):
+                response = client.post(url + ":predictLongRunning", json=payload)
+                if response.status_code not in (429, 500, 503) or wait is None:
+                    break
+                print(f"   Veo busy (HTTP {response.status_code}), retrying in {wait}s")
+                time.sleep(wait)
+            if not response.is_success:
+                raise RuntimeError(f"Veo rejected shot {index + 1} (HTTP {response.status_code}): {response.text[:200]}")
+            operation = response.json()["name"]
+            op_file.write_text(operation)
+            ledger.add("motion", model, cost, f"shot {index + 1}, {seconds}s clip")
+        deadline = time.monotonic() + 600
+        while time.monotonic() < deadline:
+            response = client.post(url + ":fetchPredictOperation", json={"operationName": operation})
+            if response.status_code in (429, 500, 503):
+                time.sleep(15)
+                continue
+            if not response.is_success:
+                raise RuntimeError(f"Veo status check failed for shot {index + 1} (HTTP {response.status_code}).")
+            result = response.json()
+            if result.get("done"):
+                if "error" in result:
+                    op_file.unlink(missing_ok=True)  # let a retry resubmit
+                    err = str(result["error"])
+                    if keyframe is not None and "input image" in err:
+                        # Veo's image filter has false positives (e.g. groups of people in a cartoon).
+                        # Fall back to text-to-video so the reel still gets real motion.
+                        print(f"   shot {index + 1}: keyframe refused by Veo filter, animating from text instead")
+                        return veo_clip(run, index, prompt, None, needed_s, ledger)
+                    raise RuntimeError(f"Veo failed on shot {index + 1}: {err[:200]}")
+                videos = result.get("response", {}).get("videos", [])
+                if not videos or not videos[0].get("bytesBase64Encoded"):
+                    op_file.unlink(missing_ok=True)
+                    why = result.get("response", {}).get("raiMediaFilteredReasons") or "no reason given"
+                    if keyframe is not None:
+                        print(f"   shot {index + 1}: Veo filtered the image version ({why}); trying from text")
+                        return veo_clip(run, index, prompt, None, needed_s, ledger)
+                    raise RuntimeError(f"Veo filtered shot {index + 1}: {str(why)[:160]}")
+                tmp = out.with_suffix(".tmp")
+                tmp.write_bytes(base64.b64decode(videos[0]["bytesBase64Encoded"]))
+                tmp.replace(out)
+                return out
+            time.sleep(8)
+    raise RuntimeError("Veo is still processing. Start the same job again to resume without paying twice.")

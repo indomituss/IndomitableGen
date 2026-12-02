@@ -85,3 +85,25 @@ def file_checks(path: Path):
     s = r.stdout
     return {"has_video": "video" in s, "has_audio": "audio" in s,
             "vertical": f"{config.W},{config.H}" in s, "duration_s": round(duration(path), 2)}
+
+
+def motion_clip(video: Path, audio: Path, caption_file: Path, out: Path, scene_gain=0.22):
+    """Real Veo footage fitted to its voice line: crop to 9:16, hold last frame if short,
+    caption on top, narration over Veo's ambient sound."""
+    d = duration(audio) + config.LINE_PAD_S
+    vf = (f"scale={config.W}:{config.H}:force_original_aspect_ratio=increase,crop={config.W}:{config.H},"
+          f"setsar=1,fps={config.FPS},tpad=stop_mode=clone:stop_duration=10,"
+          f"drawtext=fontfile={config.CAPTION_FONT}:textfile='{caption_file.relative_to(config.ROOT).as_posix()}':"
+          f"fontsize={config.CAPTION_SIZE}:fontcolor=white:borderw=6:bordercolor=black:"
+          f"x=(w-text_w)/2:y=h*0.68:line_spacing=10")
+    has_scene_audio = file_checks(video)["has_audio"]
+    if has_scene_audio:
+        af = (f"[0:a]volume={scene_gain},apad[s];[1:a]apad=pad_dur={config.LINE_PAD_S}[v];"
+              f"[v][s]amix=inputs=2:duration=first:normalize=0[a]")
+    else:
+        af = f"[1:a]apad=pad_dur={config.LINE_PAD_S}[a]"
+    ff("-i", video, "-i", audio, "-filter_complex", f"[0:v]{vf}[vout];{af}",
+       "-map", "[vout]", "-map", "[a]", "-t", f"{d:.3f}",
+       "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+       "-c:a", "aac", "-ar", "48000", "-ac", "2", out)
+    return d

@@ -9,7 +9,7 @@ OUTPUT = ROOT / "output"
 TIER = "test"
 
 # ---- Budget (USD). Hard caps: the ledger refuses paid calls beyond these ----
-BUDGET = {"per_reel": {"test": 6.0, "demo": 10.0}, "total": 250.0}
+BUDGET = {"per_reel": {"test": 10.0, "demo": 15.0}, "total": 250.0}  # full-motion 60 s reel ~ $7
 
 # ---- Model routing: each model does what it is best at ----
 ROUTES = {
