@@ -1,4 +1,17 @@
-# Task: best-voice selection ("voice audition") — for the next agent
+# Task: Veo voices directed by Claude — for the next agent (ChatGPT)
+
+## USER DECISION (overrides anything below)
+Voices = **Veo + Claude**:
+- **Veo 3.1 native speech is the voice engine.** Every speaking shot is rendered by Veo with `generateAudio=True` and the
+  exact line quoted in the prompt, so the character speaks with real lip-sync. Use the clip's own audio.
+- **Claude (`models.claude`) is the voice director and judge** (it cannot produce audio): it writes the per-line
+  delivery direction that goes into the Veo prompt (emotion, pace, emphasis, accent: Hindi/Hinglish/English), and after
+  rendering, Gemini listens (`models.gemini_watch`) and Claude decides keep vs. re-render (max 1 re-render per shot).
+- Gemini TTS / VoiceStudio are fallbacks ONLY when Veo refuses a shot or returns no usable speech.
+- Narrator lines (no on-screen speaker): Veo can't lip-sync off-screen narration — use Gemini TTS for narrator lines.
+
+---
+(Original broader brief, for reference:)
 
 Read README.md, HANDOFF.md, indomitus/story.py, indomitus/story_review.py, indomitus/models.py
 (gemini_tts, gemini_watch, codex, claude, _vertex_post), indomitus/studio_media.py (veo_clip),
