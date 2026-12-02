@@ -1,17 +1,3 @@
-# Indomitus
-
-Local reel pipeline using Astra through Codex for scripts and batched image-prompt refinement, Edge TTS for narration, Gemini for images, and FFmpeg for assembly.
-
-Run:
-```
-.venv\Scripts\python make_reel.py "Monday mornings in an Indian office" --seconds 15
-```
-
-Astra is explicitly selected in `indomitus/config.py`. The reel CLI uses Astra for text generation. Text calls use subscription capacity; the ledger's $0 means no incremental API charge recorded, not unlimited usage.
-
-The CLI can render placeholder previews if Google image generation is unavailable. The studio reports image failures and retains successful shots for retry.
-
-Tests: `.venv\Scripts\python -m unittest discover -s tests -v`
 
 
 ## IndomitusGen Studio
