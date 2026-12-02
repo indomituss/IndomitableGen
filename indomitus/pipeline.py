@@ -3,6 +3,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 from . import config, media, models
 from .ledger import Ledger, console
@@ -57,21 +58,34 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
     console.rule(f"[bold cyan]INDOMITUS[/] · Indomitable Generations · run {run.name} · tier={config.TIER}")
     console.print(f"  idea=[bold]{idea}[/]  format={fmt}  lang={language}  {seconds}s  style={style}")
 
-    # 1. Script through the explicitly selected Astra model
     progress("Writing script")
     console.print("[bold]1/5[/] script - " + ("Claude Sonnet" if studio else "Astra"))
     narration_seconds = seconds - (4 if hook else 0)
+
     def write_script():
-        ts = time.time()
-        out = (models.claude if studio else models.codex)(SCRIPT_PROMPT.format(seconds=narration_seconds, idea=idea, fmt=FORMATS[fmt], language=language, word_budget=max(5, int((narration_seconds - 1) * 1.9))))
-        led.add("script", "claude-sonnet" if studio else "codex", 0, "subscription", secs=time.time() - ts, **_u())
-        result = models.extract_json(out)
-        if not isinstance(result, dict) or not isinstance(result.get("lines"), list) or not 1 <= len(result["lines"]) <= 6:
-            raise ValueError("Script must contain one to six shots")
-        for line in result["lines"]:
-            if not isinstance(line, dict) or not all(isinstance(line.get(k), str) and line[k].strip() for k in ("text", "caption", "visual")):
-                raise ValueError("Each script line needs text, caption and visual strings")
-        return result
+        prompt = SCRIPT_PROMPT.format(
+            seconds=narration_seconds, idea=idea, fmt=FORMATS[fmt], language=language,
+            word_budget=max(5, int((narration_seconds - 1) * 1.9)),
+        )
+        providers = (("claude-sonnet", models.claude), ("codex", models.codex)) if studio else (("codex", models.codex),)
+        for provider, generate in providers:
+            ts = time.time()
+            try:
+                result = models.extract_json(generate(prompt))
+                if not isinstance(result, dict) or not isinstance(result.get("lines"), list) or not 1 <= len(result["lines"]) <= 6:
+                    raise ValueError("Script must contain one to six shots")
+                for line in result["lines"]:
+                    if not isinstance(line, dict) or not all(isinstance(line.get(k), str) and line[k].strip() for k in ("text", "caption", "visual")):
+                        raise ValueError("Each script line needs text, caption and visual strings")
+            except (OSError, RuntimeError, TimeoutExpired, ValueError):
+                if provider == "codex":
+                    raise
+                progress("Writing script with ChatGPT")
+                console.print("Claude Sonnet could not write the script. Trying ChatGPT via Codex.")
+                continue
+            led.add("script", provider, 0, "subscription", secs=time.time() - ts, **_u())
+            return result
+
     script = _cached(run / "script.json", write_script)
     lines = script["lines"]
     if any(not any(name.casefold() in line["visual"].casefold() for line in lines) for name in requested):
