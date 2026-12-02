@@ -13,11 +13,11 @@ BUDGET = {"per_reel": {"test": 6.0, "demo": 10.0}, "total": 250.0}
 
 # ---- Model routing: each model does what it is best at ----
 ROUTES = {
-    "script": "claude",          # comedy + timing (Claude subscription via `claude -p`)
+    "script": "codex",          # script via Astra; no Claude calls
     "prompt_refine": "codex",    # ChatGPT tightens image/video prompts (`codex exec`)
     "review_text": "gemini",     # cheap checks
-    "image": "gemini-2.5-flash-image",
-    "gemini_text": "gemini-2.5-flash",
+    "image": "gemini-3.1-flash-image",   # Nano Banana on Vertex (verified 2026-12-02)
+    "gemini_text": "gemini-3.5-flash",   # available on Vertex
     "video": None,               # "veo-3.1-fast" once Vertex/billing works; None = animated stills
 }
 USE_PROMPT_REFINE = True         # one batched ChatGPT pass over all prompts (cheap)
@@ -26,6 +26,8 @@ USE_PROMPT_REFINE = True         # one batched ChatGPT pass over all prompts (ch
 PRICES = {
     "claude": 0.0, "codex": 0.0, "gemini-2.5-flash": 0.0,
     "gemini-2.5-flash-image": 0.0, "edge-tts": 0.0,
+    "gemini-3.1-flash-image": 0.07,   # Vertex, paid from trial credits (conservative estimate)
+    "gemini-3.5-flash": 0.0,           # tiny text calls, cents at most
     "veo-3.1-fast-720p_per_s": 0.10, "veo-3.1-fast-1080p_per_s": 0.12,
     "veo-3.1-std_per_s": 0.40, "veo-3.1-lite-720p_per_s": 0.05,
 }
@@ -45,3 +47,5 @@ CAPTION_SIZE = 78
 LINE_PAD_S = 0.25                 # breathing room after each line (comic timing)
 TARGET_LUFS = -14                 # reel loudness standard
 MAX_RETRIES = 2                   # per step; keep best attempt, never loop forever
+
+CODEX_MODEL = "gpt-6-astra"

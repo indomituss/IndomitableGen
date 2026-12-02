@@ -2,6 +2,10 @@
   .venv\\Scripts\\python make_reel.py "Monday mornings in an Indian office" --format sarcastic_narrator --language hinglish
 """
 import argparse
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 from indomitus import config
 from indomitus.pipeline import FORMATS, make_reel

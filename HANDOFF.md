@@ -35,3 +35,15 @@ subscriptions/free tier for text · per-reel and total hard caps · quality firs
 - Gemini image on free tier = 429 quota exhausted → shots use gradient fallback until Vertex/billing works.
 - TODO: reel ran 47.5 s vs 30 s target → enforce word budget (~2.3 words/s) in script prompt or trim lines.
 - Re-run the same command: script/voice are cached; prompts.json + shots were deleted so refine/images re-run.
+
+
+## Astra repair and verification (2026-12-02)
+- Both script and prompt refinement now explicitly use gpt-6-astra via Codex; no Claude/Opus calls were used.
+- stdin transport verified live with Hindi, quotes and backslashes. Structured JSONL events provide separate input/output usage and explicit failures.
+- Invalid/failed refinements no longer silently become cached successes. Cache version changed to avoid previous artifacts.
+- Windows UTF-8 output and WinGet FFmpeg discovery fixed.
+- Script response shape validated. Word-budget guidance added, but seconds remains a soft target: measured 23.68 s for a requested 15 s. Needs speech-duration-aware script rewriting; do not claim this is fixed.
+- Gemini image quota still returns 429. Only one failed image request per run; placeholder markers support future retry and status.json explicitly reports degraded output.
+- Three regression tests pass. Live Astra script/refinement and complete TTS/FFmpeg render passed, final has vertical video and audio.
+- Verified artifact: output/reel_cc62484b/final.mp4. This is a placeholder preview, not realistic generated footage. No quality review of the audio performance has been performed.
+- README corrected to describe implemented capabilities, rather than future providers/review.

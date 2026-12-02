@@ -35,15 +35,33 @@ def claude(prompt, timeout=240):
 
 
 def codex(prompt, timeout=300):
-    exe = shutil.which("codex") or shutil.which("codex.cmd") or "codex"
-    # prompt goes via stdin ("-"): Windows argument quoting mangles JSON passed on the command line
-    r = subprocess.run([exe, "exec", "--skip-git-repo-check", "-s", "read-only", "-"], input=prompt,
-                       capture_output=True, text=True, encoding="utf-8", timeout=timeout, cwd=config.ROOT)
-    if r.returncode:
-        raise RuntimeError("codex failed: " + r.stderr[-300:])
-    m = re.search(r"tokens used\s*([\d,]+)", r.stderr + r.stdout)
-    LAST_USAGE.update(tin=int(m.group(1).replace(",", "")) if m else 0, tout=0)
-    return r.stdout.strip()
+    LAST_USAGE.update(tin=0, tout=0)
+    exe = shutil.which("codex.cmd") or shutil.which("codex")
+    if not exe:
+        raise RuntimeError("Codex CLI is not installed")
+    r = subprocess.run(
+        [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--json",
+         "-m", config.CODEX_MODEL, "-s", "read-only", "-"],
+        input="Return only the requested content. Do not use tools or inspect files.\n\n" + prompt, capture_output=True, text=True, encoding="utf-8",
+        timeout=timeout, cwd=config.ROOT)
+    messages, errors = [], []
+    for line in r.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") == "item.completed":
+            item = event.get("item", {})
+            if item.get("type") == "agent_message":
+                messages.append(item.get("text", ""))
+        if event.get("type") == "turn.completed":
+            usage = event.get("usage", {})
+            LAST_USAGE.update(tin=usage.get("input_tokens", 0), tout=usage.get("output_tokens", 0))
+        if event.get("type") in {"error", "turn.failed"}:
+            errors.append(str(event.get("message") or event.get("error")))
+    if r.returncode or errors or not messages:
+        raise RuntimeError("Astra call failed: " + ("; ".join(errors) or r.stderr[-500:] or "no final response"))
+    return messages[-1].strip()
 
 
 _CLIENT = None
@@ -54,7 +72,8 @@ def _gemini():
     global _CLIENT
     if _CLIENT is None:
         from google import genai
-        _CLIENT = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        vk = os.environ.get("VERTEX_API_KEY")  # Vertex = free-trial credits; AI Studio key = free tier
+        _CLIENT = genai.Client(vertexai=True, api_key=vk) if vk else genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     return _CLIENT
 
 
@@ -65,13 +84,14 @@ def gemini_text(prompt):
 def gemini_image(prompt, out: Path):
     """Returns True if an image was written. Free tier may have no image quota -> False."""
     from google.genai import types
+    LAST_USAGE.update(tin=0, tout=0)
     try:
         r = _gemini().models.generate_content(
             model=config.ROUTES["image"], contents=prompt,
             config=types.GenerateContentConfig(response_modalities=["IMAGE"],
                                                image_config=types.ImageConfig(aspect_ratio="9:16")))
         um = r.usage_metadata
-        LAST_USAGE.update(tin=um.prompt_token_count or 0, tout=um.candidates_token_count or 0)
+        LAST_USAGE.update(tin=getattr(um, "prompt_token_count", 0) or 0, tout=getattr(um, "candidates_token_count", 0) or 0)
         for part in r.candidates[0].content.parts:
             if part.inline_data:
                 out.write_bytes(part.inline_data.data)

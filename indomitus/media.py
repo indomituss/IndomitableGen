@@ -1,16 +1,32 @@
 """ffmpeg helpers: free, local, deterministic. All quality work that needs no AI lives here."""
 import subprocess
+import shutil
+import os
+from functools import lru_cache
 from pathlib import Path
 
 from . import config
 
 
+@lru_cache
+def executable(name):
+    found = shutil.which(name)
+    if found:
+        return found
+    packages = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/WinGet/Packages"
+    matches = sorted(packages.glob(f"Gyan.FFmpeg*/**/{name}.exe"))
+    if matches:
+        return str(matches[-1])
+    raise RuntimeError(f"{name} not found; install FFmpeg or add its bin directory to PATH")
+
+
 def ff(*args):
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *map(str, args)], check=True, cwd=config.ROOT)
+
+    subprocess.run([executable("ffmpeg"), "-y", "-loglevel", "error", *map(str, args)], check=True, cwd=config.ROOT)
 
 
 def duration(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+    r = subprocess.run([executable("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
                        capture_output=True, text=True, check=True)
     return float(r.stdout.strip())
 
@@ -64,7 +80,7 @@ def concat_with_sfx(clips, cut_times, sfx_cues, out: Path):
 
 def file_checks(path: Path):
     """Level-0 review: free structural checks."""
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "csv=p=0", str(path)],
+    r = subprocess.run([executable("ffprobe"), "-v", "error", "-show_entries", "stream=codec_type,width,height", "-of", "csv=p=0", str(path)],
                        capture_output=True, text=True)
     s = r.stdout
     return {"has_video": "video" in s, "has_audio": "audio" in s,
