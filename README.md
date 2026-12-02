@@ -16,7 +16,6 @@ Tests: `.venv\Scripts\python -m unittest discover -s tests -v`
 
 ## IndomitusGen Studio
 
-Launch from this checkout: `.venv\Scripts\python studio_server.py`. Open http://127.0.0.1:8765.
 
 Pick 15, 30, or 60 seconds, or enter a custom duration of 8 to 120 seconds.
 The studio tries Claude Sonnet first for reel scripts and falls back to ChatGPT
