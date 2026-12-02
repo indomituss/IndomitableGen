@@ -142,13 +142,14 @@ function updateEstimate() {
   const story = $('format').value === 'animated_story';
   const shots = story ? Math.max(4, Math.min(24, Math.round(secs / 2.8))) : 6;
   let usd = shots * 0.07;
+  const veo = $('premium').checked ? 4 : 1;  // premium Veo costs ~4x per second
   if (story) {
     usd += 4 * 0.07 + 0.06 + shots * 0.002;
-    if ($('motion').checked) usd += shots * 0.41;
+    if ($('motion').checked) usd += shots * 0.41 * veo;
     else if ($('hook').checked) usd += 0.81;
     $('estimate').textContent = `About $${usd.toFixed(2)} before retries`;
   } else {
-    if ($('motion').checked) usd += shots * 6 * 0.10;
+    if ($('motion').checked) usd += shots * 6 * 0.10 * veo;
     else if ($('hook').checked) usd += 0.40;
     $('estimate').textContent = `About $${usd.toFixed(2)}`;
   }
@@ -157,6 +158,10 @@ function updateEstimate() {
 $('format').onchange = updateEstimate;
 $('hook').onchange = updateEstimate;
 $('motion').onchange = updateEstimate;
+$('premium').onchange = updateEstimate;
+const syncRealNote = () => { $('realnote').hidden = !$('style').value.startsWith('ultra'); };
+$('style').addEventListener('change', syncRealNote);
+setTimeout(syncRealNote, 0);
 $('seconds').oninput = updateEstimate;
 buttons.forEach(b => b.addEventListener('click', updateEstimate));
 setTimeout(updateEstimate, 0);
@@ -264,7 +269,7 @@ $('generate').onsubmit = event => {
     notify('Starting generation…');
     const result = await job('/api/generate', {idea, seconds,
       language: $('language').value.toLowerCase(), format: $('format').value,
-      style: $('style').value, hook: $('hook').checked, motion: $('motion').checked});
+      style: $('style').value, hook: $('hook').checked, motion: $('motion').checked, premium: $('premium').checked});
     add(result, idea.slice(0, 42));
     notify(`Reel ready · ${result.duration.toFixed(2)} s · $${result.cost.toFixed(2)} estimated · ${result.tokens.toLocaleString()} tokens reported`);
     if (result.review?.warnings.length) {

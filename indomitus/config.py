@@ -23,6 +23,12 @@ ROUTES = {
 USE_PROMPT_REFINE = True         # one batched ChatGPT pass over all prompts (cheap)
 
 # ---- Estimated prices (USD). Subscriptions / free tier = 0 ----
+VEO_TIERS = {  # model, USD per generated second (720p, audio)
+    "fast": ("veo-3.1-fast-generate-001", 0.10),
+    "premium": ("veo-3.1-generate-001", 0.40),
+}
+VEO_TIER = "fast"   # Studio switches to "premium" per job when "Premium final render" is ticked
+
 PRICES = {
     "claude": 0.0, "codex": 0.0, "gemini-2.5-flash": 0.0,
     "gemini-2.5-flash-image": 0.0, "edge-tts": 0.0,

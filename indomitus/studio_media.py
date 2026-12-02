@@ -149,9 +149,9 @@ def veo_clip(run, index, prompt, keyframe, needed_s, ledger, *, attempt=0, text_
     key = os.environ["VERTEX_API_KEY"]
     project = os.environ.get("VERTEX_PROJECT", "psychic-kite-516510-f7")
     region = "us-central1"
-    model = "veo-3.1-fast-generate-001"
+    model, per_s = config.VEO_TIERS.get(config.VEO_TIER, config.VEO_TIERS["fast"])
     url = f"https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/{region}/publishers/google/models/{model}"
-    cost = seconds * config.PRICES["veo-3.1-fast-720p_per_s"]
+    cost = seconds * per_s
     op_file = run / f"{stem}_operation{'' if keyframe is not None else '_text'}.txt"
     direction = prompt.strip()
     if generate_audio:
@@ -160,7 +160,7 @@ def veo_clip(run, index, prompt, keyframe, needed_s, ledger, *, attempt=0, text_
     if keyframe is not None:
         instance["image"] = {"bytesBase64Encoded": base64.b64encode(keyframe.read_bytes()).decode(), "mimeType": "image/png"}
     payload = {"instances": [instance],
-               "parameters": {"aspectRatio": "9:16", "durationSeconds": seconds, "resolution": "720p",
+               "parameters": {"aspectRatio": "9:16", "durationSeconds": seconds, "resolution": "1080p" if config.VEO_TIER == "premium" else "720p",
                               "sampleCount": 1, "generateAudio": generate_audio,
                               "negativePrompt": "letterboxing, captions, watermarks, abrupt scene changes, flickering"}}
     with httpx.Client(timeout=90, transport=httpx.HTTPTransport(retries=2),

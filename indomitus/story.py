@@ -28,7 +28,15 @@ STYLE_GUIDE = """REFERENCE FORMAT (a viral Indian animated satire reel we want t
 - Comedy: hook in first 2 s, escalating chaos, character-based running jokes, a big absurd twist at the end.
 - Big bold top LABELS for places/objects/counters ("DILLI", "DECOY", "1,00,000"), energetic phonk/action music, SFX."""
 
-REALISM_GUIDE = """Photoreal visual comedy. Preserve the exact person if named in the brief. Start with the impossible
+PHOTO_LOOK = ("photoreal cinematic live-action still, shot on ARRI Alexa with a 35mm or 85mm prime lens, natural skin "
+              "texture with pores and fine detail, practical motivated lighting, shallow depth of field, subtle film "
+              "grain, accurate hands, real-world materials; not CGI, not cartoon, not plastic or airbrushed skin")
+PHOTO_MOTION = (" Photoreal live action: realistic physics and weight, natural human motion and micro-expressions, "
+                "subtle handheld or dolly camera with natural motion blur; no morphing, no cartoon or CGI look.")
+
+REALISM_GUIDE = """Photoreal visual comedy with ORIGINAL FICTIONAL characters only: if the brief names a real, identifiable person,
+replace them with an original character of a similar archetype (new name, different face and look); never depict
+real people photorealistically. Start with the impossible
 visual gag already in progress. Use one physically achievable action per shot, stable identity, hands
 that hold and release real objects, stable wardrobe and practical lighting. For an object gag, favor a
 continuous dolly and keep the gag readable. For dance, favor wide framing with feet and hands visible,
@@ -115,7 +123,7 @@ def allocate_shot_times(seconds, minimums, weights):
 
 def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion=True, hook=False, progress=lambda s: None):
     realistic = any(word in style.casefold() for word in ("realistic", "photoreal", "live action"))
-    run = config.OUTPUT / ("story_" + hashlib.sha1(f"story-v8|{idea}|{seconds}|{style}".encode()).hexdigest()[:8])
+    run = config.OUTPUT / ("story_" + hashlib.sha1(f"story-v9|{config.VEO_TIER}|{idea}|{seconds}|{style}".encode()).hexdigest()[:8])
     run.mkdir(parents=True, exist_ok=True)
     led = Ledger(run)
     t0 = time.time()
@@ -168,8 +176,10 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
         if not p.exists():
             led.check(config.PRICES[config.ROUTES["image"]])
             ok = models.gemini_image_refs(
-                f"Character design sheet, single character, full body, front view, plain light background. "
-                f"{style}. Subject: {c['name']}. {c['look']}. Clear face, stable hairstyle and wardrobe.", p)
+                (f"Casting reference photo sheet of an original fictional person (not a real or famous individual), full body "
+                 f"and close-up portrait, neutral studio backdrop, {PHOTO_LOOK}. Subject:" if realistic else
+                 f"Character design sheet, single character, full body, front view, plain light background. "
+                 f"{style}. Subject:") + f" {c['name']}. {c['look']}. Clear face, stable hairstyle and wardrobe.", p)
             if ok:
                 led.add("character", config.ROUTES["image"], config.PRICES[config.ROUTES["image"]], c["name"])
         if not p.exists():
@@ -242,7 +252,7 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
             if not frame.exists():
                 led.check(image_cost)
                 if not models.gemini_image_refs(
-                    f"Single full-bleed vertical 9:16 frame, {style}. Match the attached character sheets. "
+                    f"Single full-bleed vertical 9:16 frame, {PHOTO_LOOK if realistic else style}. Match the attached character sheets. "
                     f"No text, panels or borders. Show the instant before the action. {direction['keyframe']} {correction}", frame, refs
                 ):
                     raise RuntimeError(f"Image generation failed for shot {i + 1}.")
@@ -266,7 +276,7 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
             f"Start on the provided image and preserve faces, wardrobe, lighting and composition. "
             f"Visible subject movement starts within half a second and lands by {durations[i]:.2f} seconds. "
             f"One uninterrupted action, with a steady camera unless a move is specified: {direction['motion']}"
-        )
+        ) + (PHOTO_MOTION if realistic else "")
         try:
             clip = veo_clip(run, i, prompt, fallback[i], durations[i], led, text_fallback=False, generate_audio=False)
         except BudgetExceeded:

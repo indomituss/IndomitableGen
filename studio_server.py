@@ -51,6 +51,7 @@ def generation(data, job):
     fmt = data["format"]
     if language not in config.VOICES or fmt not in FORMATS:
         raise ValueError("Choose a supported language and format.")
+    config.VEO_TIER = "premium" if data.get("premium") is True else "fast"
     final = make_reel(idea, fmt, language, seconds, style[:100], studio=True,
                       hook=data.get("hook") is True, motion=data.get("motion") is True, progress=lambda stage: job.update(stage=stage))
     costs = json.loads((final.parent / "costs.json").read_text())

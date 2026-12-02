@@ -6,8 +6,8 @@ from pathlib import Path
 
 from . import media, models
 
-FRAME_DEFECTS = {"collage", "wrong_character", "severe_artifact", "garbled_text", "missing_subject"}
-MOTION_DEFECTS = {"frozen", "identity_change", "severe_artifact", "missing_action", "black_bars", "unwanted_speech", "broken_contact", "lighting_flicker"}
+FRAME_DEFECTS = {"uncanny_or_cartoonish", "collage", "wrong_character", "severe_artifact", "garbled_text", "missing_subject"}
+MOTION_DEFECTS = {"uncanny_or_cartoonish", "frozen", "identity_change", "severe_artifact", "missing_action", "black_bars", "unwanted_speech", "broken_contact", "lighting_flicker"}
 VIDEO_REVIEW_ESTIMATE = 0.01
 
 
@@ -49,7 +49,9 @@ def _prompt(intent, defects):
         "Return JSON with status pass, reject or unavailable. A reject must include defect (one of "
         + ", ".join(sorted(defects)) + "), problem (concrete visible or audible evidence), "
         "fix (specific instruction), and second (timestamp for video). "
-        "The intended shot is: " + intent
+        + (" This shot must look like photoreal live action: reject with uncanny_or_cartoonish if skin looks plastic or "
+           "waxy, faces look CGI or doll-like, or motion looks rubbery." if "photoreal" in intent.casefold() else "")
+        + " The intended shot is: " + intent
     )
 
 
