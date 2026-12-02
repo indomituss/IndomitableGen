@@ -36,14 +36,15 @@ def claude(prompt, timeout=240):
     return j.get("result", "").strip()
 
 
-def codex(prompt, timeout=300):
+def codex(prompt, timeout=300, images=()):
     LAST_USAGE.update(tin=0, tout=0)
     exe = shutil.which("codex.cmd") or shutil.which("codex")
     if not exe:
         raise RuntimeError("Codex CLI is not installed")
     r = subprocess.run(
         [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--json",
-         "-m", config.CODEX_MODEL, "-s", "read-only", "-"],
+         "-m", config.CODEX_MODEL, "-s", "read-only",
+         *[arg for img in images for arg in ("-i", str(img))], "-"],
         input="Return only the requested content. Do not use tools or inspect files.\n\n" + prompt, capture_output=True, text=True, encoding="utf-8",
         timeout=timeout, cwd=config.ROOT)
     messages, errors = [], []
@@ -171,7 +172,8 @@ GEMINI_VOICES = {  # prebuilt Gemini TTS voices and their character
 def gemini_tts(text, voice, out: Path, direction="", model="gemini-2.5-flash-tts"):
     """One line of character speech as WAV. `direction` = acting note (e.g. 'panicking, fast')."""
     import base64, wave
-    prompt = (f"Say this in a {direction} way, like a voice actor in an Indian animated comedy:\n{text}"
+    prompt = (f"Performance direction (do not speak): {direction}\n"
+              f"Read only the following transcript, verbatim and without introduction:\n{text}"
               if direction else text)
     j = _vertex_post("global", model, "generateContent", {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -217,3 +219,18 @@ def gemini_image_refs(prompt, out: Path, refs=()):
                 print("   image failed:", msg[:160]); return False
             print(f"   Google busy, retrying in {wait}s"); _t.sleep(wait)
     return False
+
+
+def gemini_watch(video: Path, prompt: str, model="gemini-3.5-flash"):
+    """Gemini watches a clip (motion + audio) and answers; used by the shot reviewer."""
+    import time as _t
+    from google.genai import types
+    for wait in (10, 20, 40, None):
+        try:
+            r = _gemini().models.generate_content(
+                model=model, contents=[types.Part.from_bytes(data=Path(video).read_bytes(), mime_type="video/mp4"), prompt])
+            return r.text
+        except Exception as e:
+            if wait is None:
+                raise
+            _t.sleep(wait)

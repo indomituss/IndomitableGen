@@ -133,7 +133,7 @@ def join_segments(parts, out, duration=None):
 VEO_LENGTHS = (4, 6, 8)
 
 
-def veo_clip(run, index, prompt, keyframe, needed_s, ledger):
+def veo_clip(run, index, prompt, keyframe, needed_s, ledger, *, attempt=0, text_fallback=True, generate_audio=True):
     """Animate one keyframe into a real Veo clip (image-to-video). Cached, resumable, rate-limit safe.
 
     Returns the clip path. Clip length = shortest Veo length covering the voice line (max 8 s);
@@ -141,7 +141,8 @@ def veo_clip(run, index, prompt, keyframe, needed_s, ledger):
     """
     import httpx
 
-    out = run / f"motion{index}.mp4"
+    stem = f"motion{index}" + ("" if generate_audio else "_silent") + (f"_retry{attempt}" if attempt else "")
+    out = run / f"{stem}.mp4"
     if out.exists():
         return out
     seconds = next((s for s in VEO_LENGTHS if s >= needed_s), VEO_LENGTHS[-1])
@@ -151,19 +152,19 @@ def veo_clip(run, index, prompt, keyframe, needed_s, ledger):
     model = "veo-3.1-fast-generate-001"
     url = f"https://{region}-aiplatform.googleapis.com/v1/projects/{project}/locations/{region}/publishers/google/models/{model}"
     cost = seconds * config.PRICES["veo-3.1-fast-720p_per_s"]
-    op_file = run / f"motion{index}_operation{'' if keyframe is not None else '_text'}.txt"
-    instance = {
-        "prompt": ("Animate this exact frame into a lively vertical video shot with clear, continuous motion: "
-                   "characters move, gesture and react expressively; the camera moves smoothly. Keep the same "
-                   "characters, style and setting. Full bleed 9:16, no black bars, no on-screen text. "
-                   "Natural ambient scene sounds only, no speech, no music. Scene: " + prompt),
-    }
-    if keyframe is not None:  # image-to-video keeps characters consistent; None = text-to-video fallback
+    op_file = run / f"{stem}_operation{'' if keyframe is not None else '_text'}.txt"
+    direction = prompt.strip()
+    if generate_audio:
+        direction += " Natural scene ambience only."
+    instance = {"prompt": direction}
+    if keyframe is not None:
         instance["image"] = {"bytesBase64Encoded": base64.b64encode(keyframe.read_bytes()).decode(), "mimeType": "image/png"}
     payload = {"instances": [instance],
                "parameters": {"aspectRatio": "9:16", "durationSeconds": seconds, "resolution": "720p",
-                              "sampleCount": 1, "generateAudio": True}}
-    with httpx.Client(timeout=90, headers={"x-goog-api-key": key}) as client:
+                              "sampleCount": 1, "generateAudio": generate_audio,
+                              "negativePrompt": "letterboxing, captions, watermarks, abrupt scene changes, flickering"}}
+    with httpx.Client(timeout=90, transport=httpx.HTTPTransport(retries=2),
+                      headers={"x-goog-api-key": key}) as client:
         if op_file.exists():
             operation = op_file.read_text()
         else:
@@ -192,19 +193,21 @@ def veo_clip(run, index, prompt, keyframe, needed_s, ledger):
                 if "error" in result:
                     op_file.unlink(missing_ok=True)  # let a retry resubmit
                     err = str(result["error"])
-                    if keyframe is not None and "input image" in err:
+                    if text_fallback and keyframe is not None and "input image" in err:
                         # Veo's image filter has false positives (e.g. groups of people in a cartoon).
                         # Fall back to text-to-video so the reel still gets real motion.
                         print(f"   shot {index + 1}: keyframe refused by Veo filter, animating from text instead")
-                        return veo_clip(run, index, prompt, None, needed_s, ledger)
+                        return veo_clip(run, index, prompt, None, needed_s, ledger,
+                                        attempt=attempt, generate_audio=generate_audio)
                     raise RuntimeError(f"Veo failed on shot {index + 1}: {err[:200]}")
                 videos = result.get("response", {}).get("videos", [])
                 if not videos or not videos[0].get("bytesBase64Encoded"):
                     op_file.unlink(missing_ok=True)
                     why = result.get("response", {}).get("raiMediaFilteredReasons") or "no reason given"
-                    if keyframe is not None:
+                    if text_fallback and keyframe is not None:
                         print(f"   shot {index + 1}: Veo filtered the image version ({why}); trying from text")
-                        return veo_clip(run, index, prompt, None, needed_s, ledger)
+                        return veo_clip(run, index, prompt, None, needed_s, ledger,
+                                        attempt=attempt, generate_audio=generate_audio)
                     raise RuntimeError(f"Veo filtered shot {index + 1}: {str(why)[:160]}")
                 tmp = out.with_suffix(".tmp")
                 tmp.write_bytes(base64.b64decode(videos[0]["bytesBase64Encoded"]))

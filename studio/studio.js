@@ -139,13 +139,22 @@ buttons.forEach(button => {
 });
 function updateEstimate() {
   const secs = preset === 'custom' ? Number($('seconds').value) || 30 : preset;
-  const shots = Math.max(2, Math.ceil(secs / 5));
-  let usd = shots * 0.07;                                   // Nano Banana keyframes
-  if ($('motion').checked) usd += shots * 6 * 0.10;         // Veo Fast 720p, ~6 s clip per shot
-  else if ($('hook').checked) usd += 0.40;
-  $('estimate').textContent = `About $${usd.toFixed(2)}`;
+  const story = $('format').value === 'animated_story';
+  const shots = story ? Math.max(4, Math.min(24, Math.round(secs / 2.8))) : 6;
+  let usd = shots * 0.07;
+  if (story) {
+    usd += 4 * 0.07 + 0.06 + shots * 0.002;
+    if ($('motion').checked) usd += shots * 0.41;
+    else if ($('hook').checked) usd += 0.81;
+    $('estimate').textContent = `About $${usd.toFixed(2)} before retries`;
+  } else {
+    if ($('motion').checked) usd += shots * 6 * 0.10;
+    else if ($('hook').checked) usd += 0.40;
+    $('estimate').textContent = `About $${usd.toFixed(2)}`;
+  }
   $('hook').disabled = $('motion').checked;
 }
+$('format').onchange = updateEstimate;
 $('hook').onchange = updateEstimate;
 $('motion').onchange = updateEstimate;
 $('seconds').oninput = updateEstimate;
@@ -258,6 +267,10 @@ $('generate').onsubmit = event => {
       style: $('style').value, hook: $('hook').checked, motion: $('motion').checked});
     add(result, idea.slice(0, 42));
     notify(`Reel ready · ${result.duration.toFixed(2)} s · $${result.cost.toFixed(2)} estimated · ${result.tokens.toLocaleString()} tokens reported`);
+    if (result.review?.warnings.length) {
+      const {motion_shots, total_shots, warnings} = result.review;
+      $('status').append(` ? ${motion_shots}/${total_shots} motion shots ? ${warnings.join(' ')}`);
+    }
   });
 };
 $('import').onclick = () => $('file').click();

@@ -54,7 +54,9 @@ def generation(data, job):
     final = make_reel(idea, fmt, language, seconds, style[:100], studio=True,
                       hook=data.get("hook") is True, motion=data.get("motion") is True, progress=lambda stage: job.update(stage=stage))
     costs = json.loads((final.parent / "costs.json").read_text())
-    return {"url": url_for(final), "duration": media.duration(final),
+    review_file = final.with_suffix(".review.json")
+    review = json.loads(review_file.read_text(encoding="utf-8")) if review_file.exists() else None
+    return {"url": url_for(final), "duration": media.duration(final), "review": review,
             "cost": round(sum(item["usd"] for item in costs), 4),
             "tokens": sum(item.get("tin", 0) + item.get("tout", 0) for item in costs)}
 

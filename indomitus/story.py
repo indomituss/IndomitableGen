@@ -1,24 +1,25 @@
 """Animated Story mode: multi-character 3D animated satire reels (reference: references/example4).
 
 Pipeline (cheap -> expensive, everything cached per run so a retry never pays twice):
-  1. Script        Claude    story with narrator + characters, 2-4 s shots, labels, voice casting, music brief
-  2. Characters    Nano Banana  one character sheet each -> reused as references in every shot (consistency)
+  1. Script        Gemini Flash    story with narrator + characters, 2-4 s shots, labels, voice casting, music brief
+  2. Characters    Gemini image  one character sheet each -> reused as references in every shot (consistency)
   3. Voices        Gemini TTS   a distinct voice per character + dramatic narrator, acted per line
   4. Music         Lyria        original instrumental bed (no copyright)
   5. Keyframes     Nano Banana  one per shot, built from the character sheets
-  6. Motion        Veo 3.1 Fast image-to-video per shot (parallel, rate-limit safe, filter fallbacks)
+  6. Motion        Veo 3.1 Fast image-to-video per shot with capped retries and reviewed keyframe fallback
   7. Assembly      ffmpeg       top labels, subtitles, voice over scene sound, ducked music, SFX, loudness
 """
-import concurrent.futures as cf
 import hashlib
 import json
+import re
+import subprocess
 import textwrap
-import threading
 import time
 from pathlib import Path
 
 from . import config, media, models
-from .ledger import Ledger, console
+from .ledger import BudgetExceeded, Ledger, console
+from .story_review import direct_shots, direct_voice, review_frame, review_motion
 
 STYLE_GUIDE = """REFERENCE FORMAT (a viral Indian animated satire reel we want to match):
 - 3D animated cartoon (stylized, game-engine/Pixar-like), exaggerated caricature characters, absurd blockbuster premise
@@ -27,23 +28,33 @@ STYLE_GUIDE = """REFERENCE FORMAT (a viral Indian animated satire reel we want t
 - Comedy: hook in first 2 s, escalating chaos, character-based running jokes, a big absurd twist at the end.
 - Big bold top LABELS for places/objects/counters ("DILLI", "DECOY", "1,00,000"), energetic phonk/action music, SFX."""
 
+REALISM_GUIDE = """Photoreal visual comedy. Preserve the exact person if named in the brief. Start with the impossible
+visual gag already in progress. Use one physically achievable action per shot, stable identity, hands
+that hold and release real objects, stable wardrobe and practical lighting. For an object gag, favor a
+continuous dolly and keep the gag readable. For dance, favor wide framing with feet and hands visible,
+simple repeated choreography and cuts near musical accents. Use a music-led performance with no spoken
+lines, subtitles or narrator unless the brief explicitly asks for speech. In that case make visible lines
+brief; use voiceover on cutaways when precise mouth timing cannot be guaranteed."""
+
 SCRIPT_PROMPT = """You are the head writer of a hit Indian animated satire channel. Write a {seconds}-second vertical reel.
 Idea: {idea}
 Visual style: {style}
 {guide}
 
 Rules:
-- {shots} shots, each 2-4 seconds. Every shot has clear ACTION/MOTION (no static talking heads).
-- 2-4 characters + a Narrator. Characters must be FICTIONAL or obviously exaggerated cartoon caricature TYPES described by
-  look only (outfit, build, hair, props) - do not write real people's names in "look" or "visual".
+- {shots} shots, each sized for the requested total duration, with realistic takes up to 8 seconds. Every shot has clear ACTION/MOTION (no static talking heads).
+- 1-4 characters. Use a narrator only when the reference format or brief calls for one. If the brief names a person as the subject, retain
+  their full name in the character name, look, and every shot featuring them. Do not substitute an archetype,
+  stand-in, or lookalike. Include supporting performers only as needed. Fictional subjects are appropriate
+  when no real person is requested. Present invented scenes as AI-generated fiction or parody.
 - Spoken lines in natural Hinglish, written in Devanagari (for voice acting). Max 10 words per line. Not every shot needs a line.
-- Cast each speaker a voice from: {voices}
+- For music-led performances leave speaker as none and line and subtitle empty. Cast each speaker a voice from: {voices}
 Return ONLY JSON:
 {{"title": str,
-  "music": "instrumental music brief for an AI composer (genre, energy, instruments, bpm)",
+  "music": "original instrumental brief (genre, instruments, fixed BPM, immediate beat, punchline accent; no copying songs)",
   "characters": [{{"name": str, "look": "detailed visual design for a 3D cartoon character sheet", "voice": voice_name}}],
   "narrator_voice": voice_name,
-  "shots": [{{"seconds": 2-4, "visual": "what happens, camera move, setting, which characters (by name)",
+  "shots": [{{"seconds": 1-8, "visual": "what happens, camera move, setting, which characters (by name)",
              "label": "1-3 word BIG top label or empty", "speaker": "Narrator|character name|none",
              "line": "Devanagari Hinglish line or empty", "subtitle": "same line in Roman Hinglish or empty",
              "acting": "how the line is delivered (e.g. panicking, heroic, sarcastic)",
@@ -58,7 +69,8 @@ def _cached_json(path: Path, fn):
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
     val = fn()
-    path.write_text(json.dumps(val, indent=1, ensure_ascii=False), encoding="utf-8")
+    if not isinstance(val, dict) or val.get("status") != "unavailable":
+        path.write_text(json.dumps(val, indent=1, ensure_ascii=False), encoding="utf-8")
     return val
 
 
@@ -68,31 +80,85 @@ def _text_file(run: Path, name: str, text: str):
     return p.relative_to(config.ROOT).as_posix()
 
 
-def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, progress=lambda s: None):
-    run = config.OUTPUT / ("story_" + hashlib.sha1(f"story-v1|{idea}|{seconds}|{style}".encode()).hexdigest()[:8])
+def named_subjects(idea):
+    # Explicit aliases for the studio's named-person benchmark briefs.
+    aliases = {"Jensen Huang": r"jensen(?: huang)?|jenson huang",
+               "Donald Trump": r"(?:donald )?trump",
+               "Elon Musk": r"elon(?: musk)?"}
+    return [name for name, pattern in aliases.items()
+            if re.search(rf"\b(?:{pattern})\b", idea, flags=re.IGNORECASE)]
+
+
+def freeze_count(path):
+    result = subprocess.run(
+        [media.executable("ffmpeg"), "-hide_banner", "-nostats", "-i", str(path),
+         "-an", "-vf", "freezedetect=n=-55dB:d=0.65", "-f", "null", "-"],
+        capture_output=True, text=True, errors="replace", check=True,
+    )
+    return result.stderr.count("lavfi.freezedetect.freeze_start:")
+
+
+def allocate_shot_times(seconds, minimums, weights):
+    if sum(minimums) > seconds or seconds > 8 * len(minimums) or max(minimums) > 8:
+        raise RuntimeError("The planned shots cannot fit the requested running time.")
+    times = list(minimums)
+    remaining = seconds - sum(times)
+    while remaining > 1e-8:
+        eligible = [i for i, length in enumerate(times) if length < 8 - 1e-8]
+        total_weight = sum(weights[i] for i in eligible)
+        grants = [(i, min(8 - times[i], remaining * weights[i] / total_weight)) for i in eligible]
+        for i, grant in grants:
+            times[i] += grant
+        remaining -= sum(grant for _, grant in grants)
+    return times
+
+
+def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion=True, hook=False, progress=lambda s: None):
+    realistic = any(word in style.casefold() for word in ("realistic", "photoreal", "live action"))
+    run = config.OUTPUT / ("story_" + hashlib.sha1(f"story-v8|{idea}|{seconds}|{style}".encode()).hexdigest()[:8])
     run.mkdir(parents=True, exist_ok=True)
     led = Ledger(run)
-    lock = threading.Lock()
     t0 = time.time()
     console.rule(f"[bold cyan]INDOMITUS · Animated Story[/] · {run.name} · {seconds}s")
 
-    # 1. Script (Claude) - the biggest quality lever, costs nothing extra
-    progress("Writing story script (Claude)")
-    n_shots = max(4, min(24, round(seconds / 2.8)))
+    # 1. A lightweight planner handles the first draft; Astra repairs invalid plans.
+    progress("Planning story (Gemini Flash, with Astra fallback)")
+    n_shots = max(1, (seconds + 6) // 7) if realistic else max(4, min(24, round(seconds / 2.8)), (seconds + 7) // 8)
+    subjects = named_subjects(idea)
     def write():
         ts = time.time()
         voices = ", ".join(f"{k} ({v})" for k, v in models.GEMINI_VOICES.items())
-        raw = models.claude(SCRIPT_PROMPT.format(seconds=seconds, idea=idea, style=style, guide=STYLE_GUIDE,
-                                                 shots=n_shots, voices=voices), timeout=300)
-        led.add("script", "claude", 0, "subscription", secs=time.time() - ts,
-                tin=models.LAST_USAGE.get("tin", 0), tout=models.LAST_USAGE.get("tout", 0))
-        s = models.extract_json(raw)
-        if not s.get("shots") or not s.get("characters"):
-            raise ValueError("Story script missing shots or characters; not cached")
-        return s
+        prompt = SCRIPT_PROMPT.format(seconds=seconds, idea=idea, style=style, guide=REALISM_GUIDE if realistic else STYLE_GUIDE,
+                                      shots=n_shots, voices=voices)
+        if subjects:
+            prompt += "\nRequired exact subject names: " + ", ".join(subjects)
+        for provider, call in (("gemini-flash", models.gemini_text), ("astra", models.codex)):
+            try:
+                raw = models.extract_json(call(prompt))
+                if (not isinstance(raw, dict) or not isinstance(raw.get("shots"), list)
+                        or len(raw["shots"]) != n_shots or not isinstance(raw.get("characters"), list)
+                        or not 1 <= len(raw["characters"]) <= 4
+                        or not all(isinstance(x, dict) and isinstance(x.get("visual"), str) for x in raw["shots"])
+                        or not all(isinstance(x, dict) and isinstance(x.get("name"), str)
+                                   and isinstance(x.get("look"), str) for x in raw["characters"])):
+                    raise ValueError("Invalid story plan")
+                if any(not any(name.casefold() == char["name"].casefold() for char in raw["characters"])
+                       or not any(name.casefold() in shot["visual"].casefold() for shot in raw["shots"])
+                       for name in subjects):
+                    raise ValueError("Story plan omitted a requested named subject.")
+                led.add("script", provider, 0, "structured plan", secs=time.time() - ts)
+                return raw
+            except Exception:
+                if provider == "astra":
+                    raise
     script = _cached_json(run / "script.json", write)
     shots, chars = script["shots"], script["characters"]
     console.print(f"  [bold]{script.get('title')}[/] · {len(chars)} characters · {len(shots)} shots")
+
+    progress("Directing action and voice delivery (Astra)")
+    directions = _cached_json(run / "directed.json", lambda: direct_shots(style, chars, shots, led, brief=idea))
+    for shot, direction in zip(shots, directions):
+        shot["acting"] = direction["delivery"]
 
     # 2. Character sheets (consistency anchor for every shot)
     sheets = {}
@@ -103,13 +169,18 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, progre
             led.check(config.PRICES[config.ROUTES["image"]])
             ok = models.gemini_image_refs(
                 f"Character design sheet, single character, full body, front view, plain light background. "
-                f"{style}. {c['look']}. Expressive face, exaggerated proportions, high quality 3D render.", p)
+                f"{style}. Subject: {c['name']}. {c['look']}. Clear face, stable hairstyle and wardrobe.", p)
             if ok:
                 led.add("character", config.ROUTES["image"], config.PRICES[config.ROUTES["image"]], c["name"])
-        if p.exists():
-            sheets[c["name"]] = p
+        if not p.exists():
+            raise RuntimeError(f"Google could not generate the requested subject: {c['name']}.")
+        sheets[c["name"]] = p
 
-    # 3. Voices (Gemini TTS) - lock timing before paying for video
+    # 3. Claude directs dialogue; Gemini synthesizes the resulting performance.
+    voice_directions = _cached_json(run / "voice_direction.json", lambda: direct_voice(shots, led))
+    for i, shot in enumerate(shots):
+        shot["acting"] = voice_directions.get(str(i), shot.get("acting", ""))
+
     voice_of = {c["name"]: c.get("voice", "Puck") for c in chars}
     voice_of["Narrator"] = script.get("narrator_voice", "Charon")
     for i, s in enumerate(shots):
@@ -117,73 +188,135 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, progre
             a = run / f"voice{i}.wav"
             if not a.exists():
                 progress(f"Voicing line {i + 1}: {s['speaker']}")
+                led.check(0.002)
                 models.gemini_tts(s["line"], voice_of.get(s["speaker"], "Puck"), a, s.get("acting", ""))
                 led.add("voice", "gemini-tts", 0.002, f"shot {i + 1} {s['speaker']}")
+
+    voice_lengths = [media.duration(run / f"voice{i}.wav") if (run / f"voice{i}.wav").exists()
+                     else 0 for i in range(len(shots))]
+    for i, (shot, length) in enumerate(zip(shots, voice_lengths)):
+        if not length:
+            continue
+        limit = min(7.75, max(2.3, len(shot["line"].split()) * 0.65))
+        if length > limit:
+            corrected = run / f"voice{i}_plain.wav"
+            if not corrected.exists():
+                led.check(0.002)
+                models.gemini_tts(shot["line"], voice_of.get(shot["speaker"], "Puck"), corrected)
+                led.add("voice_retry", "gemini-tts", 0.002, f"shorter delivery for shot {i + 1}")
+            plain_length = media.duration(corrected)
+            if plain_length > limit:
+                raise RuntimeError(f"Shot {i + 1} narration is too long even without acting instructions.")
+            voice_lengths[i] = plain_length
+    minimums = [max(0.75, length / 1.15 + 0.12) for length in voice_lengths]
+    if sum(minimums) > seconds:
+        raise RuntimeError("Narration cannot fit the requested duration at a natural pace. Shorten the brief or increase duration.")
+    weights = [max(0.2, min(8, float(shot.get("seconds", 3))) - minimum)
+               for shot, minimum in zip(shots, minimums)]
+    durations = allocate_shot_times(seconds, minimums, weights)
 
     # 4. Music (Lyria)
     music = run / "music.wav"
     if not music.exists():
         progress("Composing music (Lyria)")
         try:
+            led.check(0.06)
             models.lyria_music(script.get("music", "high energy cinematic phonk with dhol, comedic action, 120 bpm"), music)
             led.add("music", "lyria-002", 0.06, "30 s instrumental")
         except Exception as e:
             console.print(f"  [yellow]music skipped: {str(e)[:120]}[/]")
 
-    # 5. Keyframes from character sheets
-    for i, s in enumerate(shots):
-        k = run / f"key{i}.png"
-        if k.exists():
-            continue
-        progress(f"Drawing keyframe {i + 1}/{len(shots)}")
-        refs = [p for n, p in sheets.items() if n in s.get("visual", "")][:3]
-        led.check(config.PRICES[config.ROUTES["image"]])
-        ok = models.gemini_image_refs(
-            f"Vertical 9:16 cinematic frame from a {style} film. Use the attached character sheets for the exact "
-            f"character designs. Scene: {s['visual']}. Dynamic composition, dramatic lighting, no text.", k, refs)
-        if ok:
-            led.add("keyframe", config.ROUTES["image"], config.PRICES[config.ROUTES["image"]], f"shot {i + 1}")
-        else:
-            media.fallback_background(k, i)
-
-    # 6. Motion: Veo per shot, 3 in parallel (each call has its own retry + filter fallback)
+    # First pass for every shot before spending on any motion retries.
     from .studio_media import veo_clip
+    image_cost = config.PRICES[config.ROUTES["image"]]
+    approved = {}
+    fallback = {}
+    rejected = []
+    warnings = []
+    for i, (shot, direction) in enumerate(zip(shots, directions)):
+        refs = [path for name, path in sheets.items() if name.casefold() in shot["visual"].casefold()][:3]
+        progress(f"Drawing and checking frame {i + 1}/{len(shots)}")
+        correction = ""
+        for attempt in range(2):
+            frame = run / f"key{i}_{attempt}.png"
+            if not frame.exists():
+                led.check(image_cost)
+                if not models.gemini_image_refs(
+                    f"Single full-bleed vertical 9:16 frame, {style}. Match the attached character sheets. "
+                    f"No text, panels or borders. Show the instant before the action. {direction['keyframe']} {correction}", frame, refs
+                ):
+                    raise RuntimeError(f"Image generation failed for shot {i + 1}.")
+                led.add("keyframe", config.ROUTES["image"], image_cost, f"shot {i + 1}")
+            result = _cached_json(run / f"frame_review{i}_{attempt}.json",
+                                  lambda: review_frame(frame, refs, direction["keyframe"], led))
+            if result["status"] == "pass":
+                fallback[i] = frame
+                break
+            correction = result.get("fix", "")
+            if result["status"] == "unavailable":
+                raise RuntimeError(f"Keyframe review unavailable for shot {i + 1}. No motion was requested for it.")
+        else:
+            raise RuntimeError(f"Shot {i + 1} failed both keyframe checks. {result.get('problem', '')}")
 
-    class SafeLedger:  # serialize ledger writes across threads
-        def check(self, usd):
-            with lock:
-                led.check(usd)
-
-        def add(self, *a, **k):
-            with lock:
-                led.add(*a, **k)
-
-    done = {"n": 0}
-    def animate(i):
-        s = shots[i]
-        speaking = s.get("speaker") not in (None, "", "none", "Narrator") and s.get("line")
-        prompt = s["visual"] + (" The speaking character talks animatedly, mouth moving." if speaking else "")
+    motion_indices = range(len(shots)) if motion else (range(1) if hook else range(0))
+    for i in motion_indices:
+        direction = directions[i]
+        progress(f"Animating and checking shot {i + 1}/{len(shots)}")
+        prompt = (
+            f"Start on the provided image and preserve faces, wardrobe, lighting and composition. "
+            f"Visible subject movement starts within half a second and lands by {durations[i]:.2f} seconds. "
+            f"One uninterrupted action, with a steady camera unless a move is specified: {direction['motion']}"
+        )
         try:
-            veo_clip(run, i, prompt, run / f"key{i}.png", 4, SafeLedger())
-        except RuntimeError as e:
-            if "filtered" not in str(e) and "input image" not in str(e):
+            clip = veo_clip(run, i, prompt, fallback[i], durations[i], led, text_fallback=False, generate_audio=False)
+        except BudgetExceeded:
+            warnings.append(f"Shot {i + 1} uses a still to stay within budget.")
+            continue
+        except RuntimeError as exc:
+            if "filtered" not in str(exc).lower() and "input image" not in str(exc).lower():
                 raise
-            console.print(f"  [yellow]shot {i + 1}: Veo refused; using still[/]")
-        with lock:
-            done["n"] += 1
-            progress(f"Animating shots (Veo): {done['n']}/{len(shots)} done")
-    progress(f"Animating shots (Veo): 0/{len(shots)} done")
-    with cf.ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(animate, range(len(shots))))
+            warnings.append(f"Shot {i + 1} uses a still after Veo filtered the image.")
+            continue
+        result = _cached_json(run / f"clip_review{i}_0.json", lambda: review_motion(clip, prompt, led, needed_s=durations[i], require_audio=False))
+        if result["status"] == "pass":
+            approved[i] = clip
+        elif result["status"] == "reject":
+            rejected.append((i, prompt, result["fix"]))
+        else:
+            warnings.append(f"Shot {i + 1} uses a still because video review was unavailable.")
+
+    retry_cap = max(1, len(shots) // 3)
+    for i, _, _ in rejected[retry_cap:]:
+        warnings.append(f"Shot {i + 1} uses a still because the reel reached its retry limit.")
+    for i, prompt, fix in rejected[:retry_cap]:
+        progress(f"Retrying shot {i + 1} after a specific review failure")
+        try:
+            clip = veo_clip(run, i, prompt + " Correction: " + fix, fallback[i], durations[i], led,
+                            attempt=1, text_fallback=False, generate_audio=False)
+        except BudgetExceeded:
+            warnings.append(f"Shot {i + 1} uses a still to stay within budget.")
+            continue
+        except RuntimeError as exc:
+            if "filtered" not in str(exc).lower() and "input image" not in str(exc).lower():
+                raise
+            warnings.append(f"Shot {i + 1} uses a still after Veo filtered the retry.")
+            continue
+        result = _cached_json(run / f"clip_review{i}_1.json", lambda: review_motion(clip, prompt, led, needed_s=durations[i], require_audio=False))
+        if result["status"] == "pass":
+            approved[i] = clip
+        else:
+            warnings.append(f"Shot {i + 1} uses a still because the retry did not pass review.")
 
     # 7. Assembly
     progress("Editing: labels, subtitles, voices, music, SFX")
     clips, cues, t = [], [], 0.0
     for i, s in enumerate(shots):
-        voice = run / f"voice{i}.wav"
-        vlen = media.duration(voice) if voice.exists() else 0
-        L = max(float(s.get("seconds", 3)), vlen + 0.15)
-        src = run / f"motion{i}.mp4"
+        voice = run / f"voice{i}_plain.wav"
+        if not voice.exists():
+            voice = run / f"voice{i}.wav"
+        L = durations[i]
+        speed = max(1, voice_lengths[i] / (L - 0.12))
+        src = approved.get(i)
         clip = run / f"clip{i}.mp4"
         draw = ""
         if s.get("label"):
@@ -192,17 +325,20 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, progre
         if s.get("subtitle"):
             draw += (f",drawtext=fontfile={SUB_FONT}:textfile='{_text_file(run, f'sub{i}.txt', textwrap.fill(s['subtitle'], 24))}':"
                      f"fontsize=62:fontcolor=white:borderw=6:bordercolor=black:line_spacing=-28:x=(w-text_w)/2:y=h*0.79")
+        draw = draw.replace(":fontsize=", ":expansion=none:fontsize=")
         fit = f"scale={config.W}:{config.H}:force_original_aspect_ratio=increase,crop={config.W}:{config.H},setsar=1,fps={config.FPS}"
-        if src.exists():
+        if src is not None:
             vin = ["-i", src]
-            vf = f"[0:v]{fit},tpad=stop_mode=clone:stop_duration=10{draw}[v]"
+            vf = f"[0:v]{fit},tpad=stop_mode=clone:stop_duration=0.12{draw}[v]"
             scene = "[0:a]volume=0.35,apad[s]" if media.file_checks(src)["has_audio"] else "anullsrc=r=48000:cl=stereo[s]"
         else:  # still fallback with a gentle push-in
-            vin = ["-loop", "1", "-i", run / f"key{i}.png"]
-            vf = f"[0:v]{fit},zoompan=z='min(zoom+0.0015,1.2)':d=1:s={config.W}x{config.H}:fps={config.FPS}{draw}[v]"
+            vin = ["-loop", "1", "-i", fallback[i]]
+            frame_count = max(1, round(L * config.FPS))
+            vf = (f"[0:v]{fit},scale=iw*2:ih*2,zoompan=z='1+0.08*min(on/{frame_count},1)':"
+                  f"x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:s={config.W}x{config.H}:fps={config.FPS}{draw}[v]")
             scene = "anullsrc=r=48000:cl=stereo[s]"
         ain = ["-i", voice] if voice.exists() else ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-        graph = f"{vf};{scene};[1:a]aresample=48000,apad[vo];[vo][s]amix=inputs=2:duration=longest:normalize=0[a]"
+        graph = f"{vf};{scene};[1:a]aresample=48000,atempo={speed:.5f},apad[vo];[vo][s]amix=inputs=2:duration=longest:normalize=0[a]"
         media.ff(*vin, *ain, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", f"{L:.3f}",
                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                  "-c:a", "aac", "-ar", "48000", "-ac", "2", clip)
@@ -216,7 +352,7 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, progre
     lst.write_text("".join(f"file '{c.as_posix()}'\n" for c in clips))
     media.ff("-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", joined)
 
-    final = run / "final.mp4"
+    final = run / ("final.mp4" if motion else "hybrid.mp4" if hook else "preview.mp4")
     inputs, filt, mix = [], [], []
     idx = 1  # input 0 = joined video
     if music.exists():
@@ -241,6 +377,14 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, progre
     media.ff("-i", joined, *inputs, "-filter_complex", ";".join(filt), "-map", "0:v", "-map", "[a]",
              "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", f"{t:.3f}", final)
 
+    freezes = freeze_count(final) if motion or hook else 0
+    if subjects and (motion or hook) and not approved:
+        raise RuntimeError("No motion clip passed review for " + ", ".join(subjects)
+                           + ". Turn off Veo motion for a preview using the same named subjects.")
+    if freezes:
+        warnings.append(f"Local export check detected {freezes} possible frozen sections.")
+    final.with_suffix(".review.json").write_text(json.dumps({"warnings": warnings, "motion_shots": len(approved),
+                                                           "total_shots": len(shots)}), encoding="utf-8")
     checks = media.file_checks(final)
     console.print(f"  checks: {checks}")
     led.report()

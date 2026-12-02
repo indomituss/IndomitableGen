@@ -26,10 +26,10 @@ Language: {language}
 Return ONLY JSON:
 {{"title": str, "lines": [{{"text": spoken narration for this shot, "caption": 2-6 word on-screen caption,
 "visual": vivid description of the image for this line, "sfx": one of [none, boom, ding, pop, sad_trombone, record_scratch_none, glitch, impact, riser, tick_tock]}}]}}
-Use 3-6 lines and aim for {word_budget} spoken words TOTAL. Use complete thoughts and fit the time budget. Comic timing first. No real people's names."""
+Use 3-6 lines and aim for {word_budget} spoken words TOTAL. Use complete thoughts and fit the time budget. Comic timing first. When the brief requests a named subject, keep their exact name in the visual description for every relevant shot. Frame invented scenes as AI-generated fiction or parody."""
 
 REFINE_PROMPT = """Rewrite each image prompt so an image model produces a striking, coherent 9:16 frame for a comedy reel.
-Keep the SAME main character described identically in every prompt (consistency). Add camera angle, lighting, style: {style}.
+Keep the SAME main character described identically in every prompt (consistency). Retain any requested named subject verbatim. Add camera angle, lighting, style: {style}.
 No text in images. Return ONLY a JSON list of strings, same order and count.
 Prompts: {prompts}"""
 
@@ -46,8 +46,10 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
     hook = hook and not motion  # full motion already animates the opening
     if fmt == "animated_story":
         from .story import make_story
-        return make_story(idea, seconds, style if "anim" in style else "stylized 3D animated cartoon", progress=progress)
-    run_id = hashlib.sha1(f"{('studio-v1', hook, motion) if (studio and motion) else (('studio-v1', hook) if studio else 'v2')}|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
+        return make_story(idea, seconds, style, motion=motion if studio else True, hook=hook, progress=progress)
+    from .story import named_subjects
+    requested = named_subjects(idea)
+    run_id = hashlib.sha1(f"{('studio-v2', hook, motion) if (studio and motion) else (('studio-v2', hook) if studio else 'v2')}|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
     run = config.OUTPUT / f"reel_{run_id}"
     run.mkdir(parents=True, exist_ok=True)
     led = Ledger(run)
@@ -72,6 +74,8 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
         return result
     script = _cached(run / "script.json", write_script)
     lines = script["lines"]
+    if any(not any(name.casefold() in line["visual"].casefold() for line in lines) for name in requested):
+        raise RuntimeError("The shot plan omitted a requested person. Use Animated Story for named subjects.")
 
     # 2. Prompt refinement (ChatGPT via Codex), ONE batched call for all shots
     progress("Refining shots")
@@ -87,6 +91,10 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
             raise ValueError("Astra refinement must return one nonempty string per shot; result was not cached")
         return out
     prompts = _cached(run / "prompts.json", refine)
+    for i, line in enumerate(lines):
+        subjects = [name for name in requested if name.casefold() in line["visual"].casefold()]
+        if subjects:
+            prompts[i] = "Keep the exact recognizable likeness of " + ", ".join(subjects) + ". " + prompts[i]
 
     # 3. Voice first: lock timing before any visual spend
     progress("Recording narration")
@@ -131,7 +139,7 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
         for i, p in enumerate(prompts):
             progress(f"Animating shot {i + 1} of {len(prompts)} (Veo)")
             try:
-                veo_clip(run, i, p, run / f"shot{i}.png", media.duration(run / f"line{i}.mp3") + config.LINE_PAD_S, led)
+                veo_clip(run, i, p, run / f"shot{i}.png", media.duration(run / f"line{i}.mp3") + config.LINE_PAD_S, led, text_fallback=not requested)
             except RuntimeError as e:
                 if "filtered" not in str(e) and "input image" not in str(e):
                     raise  # real outage: stop, cached shots resume on retry
