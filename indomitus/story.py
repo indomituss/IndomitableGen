@@ -76,6 +76,21 @@ LABEL_FONT = "assets/fonts/Anton-Regular.ttf"
 SUB_FONT = "assets/fonts/Hind-Bold.ttf"
 
 
+AUDIO_LISTEN = """Listen to this audio clip. Return ONLY JSON:
+{"kind": "speech|dialogue|song|mixed", "mood": str, "speakers": [str],
+ "segments": [{"start": seconds, "end": seconds, "speaker": "who is talking/singing or none", "text": "exact words"}],
+ "beats": "notable musical hits / pauses with timestamps"}
+Transcribe in the original language and script as spoken."""
+
+AUDIO_BRIEF = """
+
+THE REEL IS BUILT AROUND THE USER'S UPLOADED AUDIO, which is the full soundtrack (do not write new dialogue).
+Transcript with timestamps: {transcript}
+- Cut shots on the segment boundaries and musical beats; each shot shows whoever is speaking/singing in that segment.
+- For each shot set "speaker" to that on-screen character and "line"/"subtitle" to the exact words heard in it (empty if none).
+- Visual gags must match what the audio is saying and its mood."""
+
+
 def _cached_json(path: Path, fn):
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
@@ -124,10 +139,24 @@ def allocate_shot_times(seconds, minimums, weights):
     return times
 
 
-def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion=True, hook=False, progress=lambda s: None):
+def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion=True, hook=False, audio=None,
+               progress=lambda s: None):
     realistic = any(word in style.casefold() for word in ("realistic", "photoreal", "live action"))
-    run = config.OUTPUT / ("story_" + hashlib.sha1(f"story-v9|{config.VEO_TIER}|{idea}|{seconds}|{style}".encode()).hexdigest()[:8])
+    audio_tag = hashlib.sha1(Path(audio).read_bytes()).hexdigest()[:10] if audio else ""
+    if audio:  # the uploaded audio decides the length
+        seconds = max(4, min(120, round(media.duration(audio))))
+    run = config.OUTPUT / ("story_" + hashlib.sha1(f"story-v9|{config.VEO_TIER}|{idea}|{seconds}|{style}|{audio_tag}".encode()).hexdigest()[:8])
     run.mkdir(parents=True, exist_ok=True)
+    user_audio = None
+    if audio:
+        user_audio = run / "user_audio.wav"
+        if not user_audio.exists():
+            media.ff("-i", audio, "-vn", "-ar", "48000", "-ac", "2", "-t", str(seconds), user_audio)
+        progress("Listening to your audio (Gemini)")
+        transcript = _cached_json(run / "transcript.json", lambda: models.extract_json(models.gemini_watch(
+            user_audio, AUDIO_LISTEN, mime="audio/wav")))
+        idea = (idea or "Make a funny reel that fits this audio.") + AUDIO_BRIEF.format(
+            transcript=json.dumps(transcript, ensure_ascii=False)[:6000])
     led = Ledger(run)
     t0 = time.time()
     console.rule(f"[bold cyan]INDOMITUS · Animated Story[/] · {run.name} · {seconds}s")
@@ -197,7 +226,7 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
     voice_of = {c["name"]: c.get("voice", "Puck") for c in chars}
     voice_of["Narrator"] = script.get("narrator_voice", "Charon")
     for i, s in enumerate(shots):
-        if s.get("line") and s.get("speaker", "none") != "none":
+        if not user_audio and s.get("line") and s.get("speaker", "none") != "none":
             a = run / f"voice{i}.wav"
             if not a.exists():
                 progress(f"Voicing line {i + 1}: {s['speaker']}")
@@ -230,7 +259,7 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
 
     # 4. Music (Lyria)
     music = run / "music.wav"
-    if not music.exists():
+    if not music.exists() and not user_audio:
         progress("Composing music (Lyria)")
         try:
             led.check(0.06)
@@ -279,7 +308,11 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
             f"Start on the provided image and preserve faces, wardrobe, lighting and composition. "
             f"Visible subject movement starts within half a second and lands by {durations[i]:.2f} seconds. "
             f"One uninterrupted action, with a steady camera unless a move is specified: {direction['motion']}"
-        ) + (PHOTO_MOTION if realistic else "")
+        ) + (PHOTO_MOTION if realistic else "") + (
+            f" The on-screen {shots[i].get('speaker')} speaks throughout, mouth clearly forming these exact words in time: "
+            f"\"{shots[i].get('subtitle') or shots[i].get('line')}\"."
+            if user_audio and (shots[i].get("subtitle") or shots[i].get("line"))
+            and shots[i].get("speaker") not in (None, "", "none", "Narrator") else "")
         try:
             clip = veo_clip(run, i, prompt, fallback[i], durations[i], led, text_fallback=False, generate_audio=False)
         except BudgetExceeded:
@@ -378,6 +411,11 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
         idx += 1
     else:
         mix.append("[0:a]")
+    if user_audio:
+        inputs += ["-i", user_audio]
+        filt.append(f"[{idx}:a]aresample=48000,atrim=0:{t:.2f}[ua]")
+        mix.append("[ua]")
+        idx += 1
     for j, (name, at) in enumerate(cues):
         p = config.ASSETS / "sfx" / f"{name}.wav"
         if p.exists():

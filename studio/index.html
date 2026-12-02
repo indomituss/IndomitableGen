@@ -11,6 +11,8 @@
 <form id="generate">
 <label for="idea">Video brief</label>
 <textarea id="idea" maxlength="2000" required placeholder="A deadpan office comedy about the first meeting on Monday…"></textarea>
+<label class="upload-audio">Build it around your audio (optional)<input id="genaudio" type="file" accept="audio/*,video/*"><small id="genaudio-info">Upload a voice recording, dialogue or song &mdash; the script, cuts and mouth movement follow it, and it becomes the soundtrack.</small></label>
+<button id="genaudio-remove" type="button" hidden>Remove audio</button>
 <label>Duration</label>
 <div class="presets" role="group" aria-label="Duration presets"><button type="button" data-sec="15">15 sec</button><button type="button" data-sec="30" aria-pressed="true">30 sec</button><button type="button" data-sec="60">1 min</button><button type="button" data-sec="custom">Custom</button></div>
 <label id="custom" hidden>Custom seconds<input id="seconds" type="number" value="30" min="8" max="120"></label>

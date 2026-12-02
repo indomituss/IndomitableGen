@@ -43,7 +43,7 @@ def url_for(path):
 
 def generation(data, job):
     idea = str(data.get("idea", "")).strip()
-    if not idea or len(idea) > 2000:
+    if (not idea and not data.get("audio")) or len(idea) > 2000:
         raise ValueError("Enter a brief between 1 and 2,000 characters.")
     seconds = int(number(data["seconds"], 8, 120))
     language = data["language"]
@@ -52,8 +52,14 @@ def generation(data, job):
     if language not in config.VOICES or fmt not in FORMATS:
         raise ValueError("Choose a supported language and format.")
     config.VEO_TIER = "premium" if data.get("premium") is True else "fast"
+    audio = None
+    if data.get("audio"):  # a /media/... URL returned by /api/audio; must stay inside the output folder
+        audio = (config.OUTPUT / str(data["audio"]).removeprefix("/media/")).resolve()
+        if config.OUTPUT.resolve() not in audio.parents or not audio.is_file():
+            raise ValueError("Uploaded audio not found. Upload it again.")
+        fmt = "animated_story"  # audio-driven reels use the story engine
     final = make_reel(idea, fmt, language, seconds, style[:100], studio=True,
-                      hook=data.get("hook") is True, motion=data.get("motion") is True, progress=lambda stage: job.update(stage=stage))
+                      hook=data.get("hook") is True, motion=data.get("motion") is True, audio=audio, progress=lambda stage: job.update(stage=stage))
     costs = json.loads((final.parent / "costs.json").read_text())
     review_file = final.with_suffix(".review.json")
     review = json.loads(review_file.read_text(encoding="utf-8")) if review_file.exists() else None

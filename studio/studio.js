@@ -261,7 +261,7 @@ $('generate').onsubmit = event => {
   event.preventDefault();
   const idea = $('idea').value.trim();
   const seconds = preset === 'custom' ? Number($('seconds').value) : preset;
-  if (!idea || !Number.isInteger(seconds) || seconds < 8 || seconds > 120) {
+  if ((!idea && !genAudio) || !Number.isInteger(seconds) || seconds < 8 || seconds > 120) {
     notify('Enter a brief and a whole duration from 8 to 120 seconds.', true);
     return;
   }
@@ -269,7 +269,8 @@ $('generate').onsubmit = event => {
     notify('Starting generation…');
     const result = await job('/api/generate', {idea, seconds,
       language: $('language').value.toLowerCase(), format: $('format').value,
-      style: $('style').value, hook: $('hook').checked, motion: $('motion').checked, premium: $('premium').checked});
+      style: $('style').value, hook: $('hook').checked, motion: $('motion').checked, premium: $('premium').checked,
+      audio: genAudio ? genAudio.url : null});
     add(result, idea.slice(0, 42));
     notify(`Reel ready · ${result.duration.toFixed(2)} s`);
     if (result.review?.warnings.length) {
@@ -304,6 +305,22 @@ $('music-file').onchange = () => {
 $('music-gain').onchange = () => {
   if (soundtrack) soundtrack.gain = Math.max(0, Math.min(100, Number($('music-gain').value))) / 100;
   markEdited();
+};
+let genAudio = null;
+$('genaudio').onchange = () => {
+  const file = $('genaudio').files[0];
+  if (!file) return;
+  perform(async () => {
+    notify('Uploading your audio...');
+    genAudio = await request('/api/audio', {method:'POST', body:file});
+    $('genaudio-info').textContent = `Using ${file.name} (${genAudio.duration.toFixed(1)} s). Length follows your audio.`;
+    $('genaudio-remove').hidden = false;
+    notify('Audio ready. Describe the scene and generate.');
+  });
+};
+$('genaudio-remove').onclick = () => {
+  genAudio = null; $('genaudio').value = ''; $('genaudio-remove').hidden = true;
+  $('genaudio-info').textContent = 'Upload a voice recording, dialogue or song.';
 };
 $('music-remove').onclick = () => { soundtrack = null; markEdited(); };
 $('export').onclick = () => perform(async () => {

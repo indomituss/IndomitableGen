@@ -221,14 +221,14 @@ def gemini_image_refs(prompt, out: Path, refs=()):
     return False
 
 
-def gemini_watch(video: Path, prompt: str, model="gemini-3.5-flash"):
+def gemini_watch(video: Path, prompt: str, model="gemini-3.5-flash", mime="video/mp4"):
     """Gemini watches a clip (motion + audio) and answers; used by the shot reviewer."""
     import time as _t
     from google.genai import types
     for wait in (10, 20, 40, None):
         try:
             r = _gemini().models.generate_content(
-                model=model, contents=[types.Part.from_bytes(data=Path(video).read_bytes(), mime_type="video/mp4"), prompt])
+                model=model, contents=[types.Part.from_bytes(data=Path(video).read_bytes(), mime_type=mime), prompt])
             return r.text
         except Exception as e:
             if wait is None:

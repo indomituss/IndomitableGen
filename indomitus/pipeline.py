@@ -42,11 +42,11 @@ def _cached(path: Path, fn):
     return val
 
 
-def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, style="cinematic realistic photo", *, studio=False, hook=False, motion=False, progress=lambda stage: None):
+def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, style="cinematic realistic photo", *, studio=False, hook=False, motion=False, audio=None, progress=lambda stage: None):
     hook = hook and not motion  # full motion already animates the opening
     if fmt == "animated_story":
         from .story import make_story
-        return make_story(idea, seconds, style, motion=motion if studio else True, hook=hook, progress=progress)
+        return make_story(idea, seconds, style, motion=motion if studio else True, hook=hook, audio=audio, progress=progress)
     from .story import named_subjects
     requested = named_subjects(idea)
     run_id = hashlib.sha1(f"{('studio-v2', hook, motion) if (studio and motion) else (('studio-v2', hook) if studio else 'v2')}|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
