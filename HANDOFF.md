@@ -29,3 +29,9 @@
 ## Optimization rules (keep)
 Cheap steps first, expensive last · retry only the failed component · cap retries · cache everything ·
 subscriptions/free tier for text · per-reel and total hard caps · quality first, cost second.
+
+## Update after first run (reel_ae9929fc, $0, 47.5 s, all checks passed)
+- FIXED: Gemini "client has been closed" (now one shared client); Codex prompt now sent via stdin.
+- Gemini image on free tier = 429 quota exhausted → shots use gradient fallback until Vertex/billing works.
+- TODO: reel ran 47.5 s vs 30 s target → enforce word budget (~2.3 words/s) in script prompt or trim lines.
+- Re-run the same command: script/voice are cached; prompts.json + shots were deleted so refine/images re-run.

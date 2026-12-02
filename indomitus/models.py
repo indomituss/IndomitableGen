@@ -36,7 +36,8 @@ def claude(prompt, timeout=240):
 
 def codex(prompt, timeout=300):
     exe = shutil.which("codex") or shutil.which("codex.cmd") or "codex"
-    r = subprocess.run([exe, "exec", "--skip-git-repo-check", "-s", "read-only", prompt],
+    # prompt goes via stdin ("-"): Windows argument quoting mangles JSON passed on the command line
+    r = subprocess.run([exe, "exec", "--skip-git-repo-check", "-s", "read-only", "-"], input=prompt,
                        capture_output=True, text=True, encoding="utf-8", timeout=timeout, cwd=config.ROOT)
     if r.returncode:
         raise RuntimeError("codex failed: " + r.stderr[-300:])
@@ -45,9 +46,16 @@ def codex(prompt, timeout=300):
     return r.stdout.strip()
 
 
+_CLIENT = None
+
+
 def _gemini():
-    from google import genai
-    return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    """One shared client: a throwaway client gets garbage-collected and closes mid-request."""
+    global _CLIENT
+    if _CLIENT is None:
+        from google import genai
+        _CLIENT = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    return _CLIENT
 
 
 def gemini_text(prompt):
