@@ -236,7 +236,7 @@ async function request(path, options) {
 async function job(path, data) {
   const {id} = await request(path, {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data)});
   while (true) {
-    const state = await request('/api/jobs/' + id);
+    const state = await request('/api/jobs/' + id, {cache: 'no-store'});
     notify(state.stage);
     if (state.state === 'failed') throw new Error(state.error);
     if (state.state === 'done') return state;

@@ -106,7 +106,7 @@ def export(data, job):
 
 def run_job(fn, data, job):
     try:
-        job.update(state="running")
+        job.update(state="running", stage="Starting job…")
         job.update(fn(data, job))
         job.update(state="done", stage="Ready")
     except Exception as exc:
@@ -115,10 +115,14 @@ def run_job(fn, data, job):
         text = (str(exc).splitlines() or [""])[0]
         message = f"{type(exc).__name__}: {text}"[:300]
         message = re.sub(r"(AIza|AQ\.)[\w.-]+|Bearer \S+", "[hidden key]", message)  # never show secrets
-        log = config.OUTPUT / "studio_errors.log"
-        with log.open("a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + traceback.format_exc() + chr(10))
         job.update(state="failed", stage="Failed", error=message)
+        log = config.OUTPUT / "studio_errors.log"
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + traceback.format_exc() + chr(10))
+        except OSError:
+            traceback.print_exc()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -126,6 +130,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -171,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Expected an object.")
             identifier = uuid.uuid4().hex
-            job = JOBS[identifier] = {"state": "queued", "stage": "Queued"}
+            job = JOBS[identifier] = {"state": "queued", "stage": "Waiting for the studio worker. Jobs run one at a time."}
             WORKER.submit(run_job, operation, data, job)
             return self.send_json({"id": identifier}, 202)
         except ValueError as exc:
