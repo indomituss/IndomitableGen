@@ -22,8 +22,10 @@ def _extract_json(text):
 
 
 def claude(prompt, timeout=240):
-    exe = shutil.which("claude") or "claude"
-    r = subprocess.run([exe, "-p", prompt, "--max-turns", "1", "--output-format", "json"], capture_output=True,
+    LAST_USAGE.update(tin=0, tout=0)
+    exe = shutil.which("claude.cmd") or shutil.which("claude") or "claude"
+    r = subprocess.run([exe, "-p", "--model", "sonnet", "--tools", "", "--max-turns", "1", "--output-format", "json"],
+                       input=prompt, capture_output=True,
                        text=True, encoding="utf-8", timeout=timeout)
     if r.returncode:
         raise RuntimeError("claude failed: " + r.stderr[:300])
@@ -83,21 +85,37 @@ def gemini_text(prompt):
 
 def gemini_image(prompt, out: Path):
     """Returns True if an image was written. Free tier may have no image quota -> False."""
+    import time
     from google.genai import types
     LAST_USAGE.update(tin=0, tout=0)
-    try:
-        r = _gemini().models.generate_content(
-            model=config.ROUTES["image"], contents=prompt,
-            config=types.GenerateContentConfig(response_modalities=["IMAGE"],
-                                               image_config=types.ImageConfig(aspect_ratio="9:16")))
-        um = r.usage_metadata
-        LAST_USAGE.update(tin=getattr(um, "prompt_token_count", 0) or 0, tout=getattr(um, "candidates_token_count", 0) or 0)
-        for part in r.candidates[0].content.parts:
-            if part.inline_data:
-                out.write_bytes(part.inline_data.data)
-                return True
-    except Exception as e:
-        print("   image model unavailable:", str(e)[:160])
+    # Vertex trial projects have a small per-minute image quota: back-to-back shots hit 429.
+    # Rate limits and network blips are temporary, so wait and retry instead of failing the reel.
+    waits = [10, 20, 40, 60]
+    for attempt in range(len(waits) + 1):
+        try:
+            r = _gemini().models.generate_content(
+                model=config.ROUTES["image"], contents=prompt,
+                config=types.GenerateContentConfig(response_modalities=["IMAGE"],
+                                                   image_config=types.ImageConfig(aspect_ratio="9:16")))
+            um = r.usage_metadata
+            LAST_USAGE.update(tin=getattr(um, "prompt_token_count", 0) or 0,
+                              tout=getattr(um, "candidates_token_count", 0) or 0)
+            parts = (r.candidates[0].content.parts or []) if r.candidates and r.candidates[0].content else []
+            for part in parts:
+                if part.inline_data:
+                    out.write_bytes(part.inline_data.data)
+                    return True
+            reason = r.candidates[0].finish_reason if r.candidates else r.prompt_feedback
+            print(f"   image refused (no image returned): {reason}")
+            return False  # content refusal: retrying the same prompt won't help
+        except Exception as e:
+            msg = str(e)
+            transient = any(s in msg for s in ("429", "RESOURCE_EXHAUSTED", "500", "503", "UNAVAILABLE", "SSL", "EOF", "timed out", "Connection"))
+            if not transient or attempt == len(waits):
+                print("   image failed:", msg[:160])
+                return False
+            print(f"   Google busy (rate limit), retrying in {waits[attempt]}s…")
+            time.sleep(waits[attempt])
     return False
 
 

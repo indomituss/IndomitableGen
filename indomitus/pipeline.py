@@ -23,9 +23,9 @@ Idea: {idea}
 Format: {fmt}
 Language: {language}
 Return ONLY JSON:
-{{"title": str, "lines": [{{"text": spoken line (max 14 words), "caption": 2-6 word on-screen caption,
+{{"title": str, "lines": [{{"text": spoken narration for this shot, "caption": 2-6 word on-screen caption,
 "visual": vivid description of the image for this line, "sfx": one of [none, boom, ding, pop, sad_trombone, record_scratch_none, glitch, impact, riser, tick_tock]}}]}}
-Use 3-6 lines and at most {word_budget} spoken words TOTAL. Comic timing first. No real people's names."""
+Use 3-6 lines and aim for {word_budget} spoken words TOTAL. Use complete thoughts and fit the time budget. Comic timing first. No real people's names."""
 
 REFINE_PROMPT = """Rewrite each image prompt so an image model produces a striking, coherent 9:16 frame for a comedy reel.
 Keep the SAME main character described identically in every prompt (consistency). Add camera angle, lighting, style: {style}.
@@ -41,8 +41,8 @@ def _cached(path: Path, fn):
     return val
 
 
-def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, style="cinematic realistic photo"):
-    run_id = hashlib.sha1(f"v2|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
+def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, style="cinematic realistic photo", *, studio=False, hook=False, progress=lambda stage: None):
+    run_id = hashlib.sha1(f"{('studio-v1', hook) if studio else 'v2'}|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
     run = config.OUTPUT / f"reel_{run_id}"
     run.mkdir(parents=True, exist_ok=True)
     led = Ledger(run)
@@ -51,14 +51,16 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
     console.print(f"  idea=[bold]{idea}[/]  format={fmt}  lang={language}  {seconds}s  style={style}")
 
     # 1. Script through the explicitly selected Astra model
-    console.print("[bold]1/5[/] script · [green3]Astra[/]")
+    progress("Writing script")
+    console.print("[bold]1/5[/] script - " + ("Claude Sonnet" if studio else "Astra"))
+    narration_seconds = seconds - (4 if hook else 0)
     def write_script():
         ts = time.time()
-        out = models.codex(SCRIPT_PROMPT.format(seconds=seconds, idea=idea, fmt=FORMATS[fmt], language=language, word_budget=max(8, int((seconds - 2) * 1.8))))
-        led.add("script", "codex", 0, "subscription", secs=time.time() - ts, **_u())
+        out = (models.claude if studio else models.codex)(SCRIPT_PROMPT.format(seconds=narration_seconds, idea=idea, fmt=FORMATS[fmt], language=language, word_budget=max(5, int((narration_seconds - 1) * 1.9))))
+        led.add("script", "claude-sonnet" if studio else "codex", 0, "subscription", secs=time.time() - ts, **_u())
         result = models.extract_json(out)
-        if not isinstance(result, dict) or not isinstance(result.get("lines"), list) or not result["lines"]:
-            raise ValueError("Script must contain a nonempty lines list")
+        if not isinstance(result, dict) or not isinstance(result.get("lines"), list) or not 1 <= len(result["lines"]) <= 6:
+            raise ValueError("Script must contain one to six shots")
         for line in result["lines"]:
             if not isinstance(line, dict) or not all(isinstance(line.get(k), str) and line[k].strip() for k in ("text", "caption", "visual")):
                 raise ValueError("Each script line needs text, caption and visual strings")
@@ -67,6 +69,7 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
     lines = script["lines"]
 
     # 2. Prompt refinement (ChatGPT via Codex), ONE batched call for all shots
+    progress("Refining shots")
     console.print("[bold]2/5[/] image prompts · [green3]ChatGPT refine[/]")
     def refine():
         raw = [l["visual"] for l in lines]
@@ -81,6 +84,7 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
     prompts = _cached(run / "prompts.json", refine)
 
     # 3. Voice first: lock timing before any visual spend
+    progress("Recording narration")
     console.print("[bold]3/5[/] voice · [magenta]neural TTS[/]")
     for i, l in enumerate(lines):
         a = run / f"line{i}.mp3"
@@ -90,6 +94,7 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
             led.add("voice", "edge-tts", 0, f"line {i}, {len(l['text'])} chars", secs=time.time() - ts)
 
     # 4. Visuals: image per shot (Gemini), fallback card if quota unavailable
+    progress("Generating visuals")
     console.print("[bold]4/5[/] visuals · [cyan]Gemini image[/]")
     images_available = True
     fallback_shots = []
@@ -100,7 +105,8 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
             continue
         ts = time.time()
         led.check(config.PRICES[config.ROUTES["image"]])
-        ok = images_available and models.gemini_image(p, img)
+        progress(f"Generating image {i + 1} of {len(prompts)}")
+        ok = models.gemini_image(p, img)  # each shot retries on its own; one failure no longer skips the rest
         if ok:
             marker.unlink(missing_ok=True)
             led.add("image", config.ROUTES["image"], config.PRICES[config.ROUTES["image"]], f"shot {i}", secs=time.time() - ts, **_u())
@@ -111,7 +117,15 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
             media.fallback_background(img, i)
             console.print(f"  [dim]shot {i}: fallback card (no image quota)[/]")
 
+    if studio and fallback_shots:
+        raise RuntimeError("Google image generation was unavailable. Cached successful shots can be reused on retry.")
+    if hook:
+        from .studio_media import veo_hook
+        progress("Generating Veo opening")
+        veo_hook(run, prompts[0], led)
+
     # 5. Assemble: motion, captions, cut whooshes, cue SFX, loudness
+    progress("Rendering reel")
     console.print("[bold]5/5[/] assemble · ffmpeg (local, free)")
     clips, cuts, cues, t = [], [], [], 0.0
     for i, l in enumerate(lines):
@@ -126,7 +140,13 @@ def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, st
         clips.append(clip)
         t += d
     final = run / "final.mp4"
-    media.concat_with_sfx(clips, cuts, cues, final)
+    if studio:
+        from .studio_media import fit_duration
+        raw = run / "assembled.mp4"
+        media.concat_with_sfx(clips, cuts, cues, raw)
+        fit_duration(raw, final, seconds, run / "hook.mp4" if hook else None)
+    else:
+        media.concat_with_sfx(clips, cuts, cues, final)
 
     checks = media.file_checks(final)
     console.print(f"\n  checks: {checks}")
