@@ -12,6 +12,7 @@ Pipeline (cheap -> expensive, everything cached per run so a retry never pays tw
 import concurrent.futures as cf
 import hashlib
 import json
+import textwrap
 import threading
 import time
 from pathlib import Path
@@ -189,8 +190,8 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, progre
             draw += (f",drawtext=fontfile={LABEL_FONT}:textfile='{_text_file(run, f'label{i}.txt', s['label'].upper())}':"
                      f"fontsize=110:fontcolor=yellow:borderw=8:bordercolor=black:x=(w-text_w)/2:y=h*0.08")
         if s.get("subtitle"):
-            draw += (f",drawtext=fontfile={SUB_FONT}:textfile='{_text_file(run, f'sub{i}.txt', s['subtitle'])}':"
-                     f"fontsize=58:fontcolor=white:borderw=6:bordercolor=black:x=(w-text_w)/2:y=h*0.80")
+            draw += (f",drawtext=fontfile={SUB_FONT}:textfile='{_text_file(run, f'sub{i}.txt', textwrap.fill(s['subtitle'], 24))}':"
+                     f"fontsize=62:fontcolor=white:borderw=6:bordercolor=black:line_spacing=-28:x=(w-text_w)/2:y=h*0.79")
         fit = f"scale={config.W}:{config.H}:force_original_aspect_ratio=increase,crop={config.W}:{config.H},setsar=1,fps={config.FPS}"
         if src.exists():
             vin = ["-i", src]
