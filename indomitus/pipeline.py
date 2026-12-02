@@ -12,6 +12,7 @@ def _u():
     return dict(tin=models.LAST_USAGE["tin"], tout=models.LAST_USAGE["tout"])
 
 FORMATS = {
+    "animated_story": "Multi-character animated satire story (see story.py)",
     "sarcastic_narrator": "Deadpan sarcastic narrator roasting an everyday situation. Hook in line 1 (<2s). "
                           "Build with 3-5 escalating observations, final line is the punchline twist.",
     "pov": "POV reel: 'POV: ...' hook, then relatable escalating moments, ironic ending.",
@@ -43,6 +44,9 @@ def _cached(path: Path, fn):
 
 def make_reel(idea, fmt="sarcastic_narrator", language="english", seconds=30, style="cinematic realistic photo", *, studio=False, hook=False, motion=False, progress=lambda stage: None):
     hook = hook and not motion  # full motion already animates the opening
+    if fmt == "animated_story":
+        from .story import make_story
+        return make_story(idea, seconds, style if "anim" in style else "stylized 3D animated cartoon", progress=progress)
     run_id = hashlib.sha1(f"{('studio-v1', hook, motion) if (studio and motion) else (('studio-v1', hook) if studio else 'v2')}|{config.CODEX_MODEL}|{idea}|{fmt}|{language}|{seconds}|{style}".encode()).hexdigest()[:8]
     run = config.OUTPUT / f"reel_{run_id}"
     run.mkdir(parents=True, exist_ok=True)

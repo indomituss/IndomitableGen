@@ -3,3 +3,6 @@
 __pycache__/
 *.pyc
 output/
+# third-party reference clips stay local (not ours to publish)
+references/*.mp4
+references/_analysis_run.txt

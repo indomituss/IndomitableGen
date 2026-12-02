@@ -131,3 +131,89 @@ def tts(text, out: Path, language="english", style="sarcastic"):
 
 
 extract_json = _extract_json
+
+
+# ---------------- Vertex REST helpers (US/global regions; the SDK picks a region lacking these) ----------------
+def _vertex_url(location, model, verb):
+    host = "aiplatform.googleapis.com" if location == "global" else f"{location}-aiplatform.googleapis.com"
+    project = os.environ.get("VERTEX_PROJECT", "psychic-kite-516510-f7")
+    return f"https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:{verb}"
+
+
+def _vertex_post(location, model, verb, body, timeout=180):
+    import time as _t
+    import httpx
+    for wait in (10, 20, 40, 60, None):
+        try:
+            r = httpx.post(_vertex_url(location, model, verb), json=body, timeout=timeout,
+                           headers={"x-goog-api-key": os.environ["VERTEX_API_KEY"]})
+        except httpx.HTTPError as e:
+            if wait is None:
+                raise RuntimeError(f"{model}: network error {e}")
+            _t.sleep(wait); continue
+        if r.status_code in (429, 500, 503) and wait is not None:
+            print(f"   {model} busy ({r.status_code}), retrying in {wait}s"); _t.sleep(wait); continue
+        if r.status_code != 200:
+            raise RuntimeError(f"{model} HTTP {r.status_code}: {r.text[:200]}")
+        return r.json()
+
+
+GEMINI_VOICES = {  # prebuilt Gemini TTS voices and their character
+    "Charon": "deep, dramatic male narrator", "Fenrir": "excitable, energetic male", "Orus": "firm, commanding male",
+    "Puck": "upbeat, playful male", "Algenib": "gravelly older male", "Enceladus": "breathy, nervous male",
+    "Umbriel": "easy-going male", "Iapetus": "clear, plain male", "Sadachbia": "lively, cheeky male",
+    "Kore": "firm, strict female", "Gacrux": "mature, authoritative female", "Leda": "youthful female",
+    "Zephyr": "bright, cheerful female", "Aoede": "breezy female", "Sulafat": "warm female",
+    "Despina": "smooth female news reporter",
+}
+
+
+def gemini_tts(text, voice, out: Path, direction="", model="gemini-2.5-flash-tts"):
+    """One line of character speech as WAV. `direction` = acting note (e.g. 'panicking, fast')."""
+    import base64, wave
+    prompt = (f"Say this in a {direction} way, like a voice actor in an Indian animated comedy:\n{text}"
+              if direction else text)
+    j = _vertex_post("global", model, "generateContent", {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+            "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice if voice in GEMINI_VOICES else "Charon"}}}}})
+    data = base64.b64decode(j["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(data)
+    return out
+
+
+def lyria_music(prompt, out: Path):
+    """~30 s instrumental track from Google's Lyria (original, no copyright issues)."""
+    import base64
+    j = _vertex_post("us-central1", "lyria-002", "predict", {
+        "instances": [{"prompt": prompt, "negative_prompt": "vocals, singing, speech"}], "parameters": {"sample_count": 1}})
+    pred = j["predictions"][0]
+    out.write_bytes(base64.b64decode(pred.get("bytesBase64Encoded") or pred.get("audioContent")))
+    return out
+
+
+def gemini_image_refs(prompt, out: Path, refs=()):
+    """Nano Banana with reference images (character sheets) for consistent characters across shots."""
+    import time as _t
+    from google.genai import types
+    contents = [types.Part.from_bytes(data=Path(r).read_bytes(), mime_type="image/png") for r in refs] + [prompt]
+    for wait in (10, 20, 40, 60, None):
+        try:
+            r = _gemini().models.generate_content(
+                model=config.ROUTES["image"], contents=contents,
+                config=types.GenerateContentConfig(response_modalities=["IMAGE"],
+                                                   image_config=types.ImageConfig(aspect_ratio="9:16")))
+            parts = (r.candidates[0].content.parts or []) if r.candidates and r.candidates[0].content else []
+            for part in parts:
+                if part.inline_data:
+                    out.write_bytes(part.inline_data.data)
+                    return True
+            print("   image refused:", r.candidates[0].finish_reason if r.candidates else r.prompt_feedback)
+            return False
+        except Exception as e:
+            msg = str(e)
+            if wait is None or not any(s in msg for s in ("429", "RESOURCE_EXHAUSTED", "500", "503", "SSL", "EOF", "timed out")):
+                print("   image failed:", msg[:160]); return False
+            print(f"   Google busy, retrying in {wait}s"); _t.sleep(wait)
+    return False
