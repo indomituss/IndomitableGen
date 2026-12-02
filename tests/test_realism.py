@@ -18,6 +18,7 @@ class RealismTests(unittest.TestCase):
     def test_photo_profile_rejects_cartoon_look(self):
         self.assertIn("not cartoon", story.PHOTO_LOOK)
         self.assertIn("realistic physics", story.PHOTO_MOTION)
+        self.assertIn("NOT cinematic", story.PHOTO_LOOK)
 
     def test_reviewer_checks_uncanny_only_for_photoreal(self):
         self.assertIn("uncanny_or_cartoonish", story_review.FRAME_DEFECTS)

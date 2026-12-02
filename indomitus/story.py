@@ -28,11 +28,14 @@ STYLE_GUIDE = """REFERENCE FORMAT (a viral Indian animated satire reel we want t
 - Comedy: hook in first 2 s, escalating chaos, character-based running jokes, a big absurd twist at the end.
 - Big bold top LABELS for places/objects/counters ("DILLI", "DECOY", "1,00,000"), energetic phonk/action music, SFX."""
 
-PHOTO_LOOK = ("photoreal cinematic live-action still, shot on ARRI Alexa with a 35mm or 85mm prime lens, natural skin "
-              "texture with pores and fine detail, practical motivated lighting, shallow depth of field, subtle film "
-              "grain, accurate hands, real-world materials; not CGI, not cartoon, not plastic or airbrushed skin")
-PHOTO_MOTION = (" Photoreal live action: realistic physics and weight, natural human motion and micro-expressions, "
-                "subtle handheld or dolly camera with natural motion blur; no morphing, no cartoon or CGI look.")
+PHOTO_LOOK = ("photoreal real-life footage, like an ordinary smartphone video of something that really happened: "
+              "everyday location, plain natural daylight or normal indoor lighting, slightly imperfect casual framing, "
+              "everything in focus, true-to-life colours, ordinary people with natural skin texture and real clothes, "
+              "accurate hands; NOT cinematic, no film look, no dramatic lighting, no shallow depth of field, no colour "
+              "grading, no film grain, not CGI, not cartoon, not plastic skin")
+PHOTO_MOTION = (" Real-life phone footage: someone filming on a phone, natural slight hand shake, no dramatic camera "
+                "moves, realistic physics and weight, natural unposed human motion and reactions; no slow motion, no "
+                "cinematic look, no morphing, no cartoon or CGI look.")
 
 REALISM_GUIDE = """Photoreal visual comedy with ORIGINAL FICTIONAL characters only: if the brief names a real, identifiable person,
 replace them with an original character of a similar archetype (new name, different face and look); never depict
@@ -176,7 +179,7 @@ def make_story(idea, seconds=30, style="stylized 3D animated cartoon", *, motion
         if not p.exists():
             led.check(config.PRICES[config.ROUTES["image"]])
             ok = models.gemini_image_refs(
-                (f"Casting reference photo sheet of an original fictional person (not a real or famous individual), full body "
+                (f"Casual real-life reference photos of an original fictional ordinary person (not a real or famous individual), full body "
                  f"and close-up portrait, neutral studio backdrop, {PHOTO_LOOK}. Subject:" if realistic else
                  f"Character design sheet, single character, full body, front view, plain light background. "
                  f"{style}. Subject:") + f" {c['name']}. {c['look']}. Clear face, stable hairstyle and wardrobe.", p)

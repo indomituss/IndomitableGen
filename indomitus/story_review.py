@@ -49,7 +49,7 @@ def _prompt(intent, defects):
         "Return JSON with status pass, reject or unavailable. A reject must include defect (one of "
         + ", ".join(sorted(defects)) + "), problem (concrete visible or audible evidence), "
         "fix (specific instruction), and second (timestamp for video). "
-        + (" This shot must look like photoreal live action: reject with uncanny_or_cartoonish if skin looks plastic or "
+        + (" This shot must look like real-life phone footage, not a movie: reject with uncanny_or_cartoonish if it looks staged and cinematic, or skin looks plastic or "
            "waxy, faces look CGI or doll-like, or motion looks rubbery." if "photoreal" in intent.casefold() else "")
         + " The intended shot is: " + intent
     )
